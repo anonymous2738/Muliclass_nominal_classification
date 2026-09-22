@@ -115,13 +115,14 @@ test_that("a two-level factor response becomes 0 and 1", {
   expect_true(all(fitted(fit) >= 0 & fitted(fit) <= 1))
 })
 
-test_that("a factor response of more than two levels is refused", {
+test_that("a factor response of more than two levels is categorical", {
   frame <- frame_fixture()
 
-  expect_error(
-    thiessen(g ~ a + b, frame, small_control(), seed = 1, chains = 1),
-    class = "thiessen_error"
+  fit <- suppressWarnings(
+    thiessen(g ~ a + b, frame, small_control(), seed = 1, chains = 1)
   )
+  expect_identical(attr(fit$control$outcome, "kind"), "categorical")
+  expect_equal(ncol(predict(fit, type = "probs")), nlevels(frame$g))
 })
 
 test_that("a declared metric passes a factor as level codes", {

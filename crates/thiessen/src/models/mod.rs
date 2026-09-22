@@ -16,6 +16,8 @@ use crate::sampler::Sampler;
 #[cfg_attr(docsrs, doc(cfg(feature = "experimental")))]
 pub mod aft;
 #[cfg(feature = "experimental")]
+pub mod categorical;
+#[cfg(feature = "experimental")]
 pub(crate) mod censoring;
 pub mod gaussian;
 pub mod heteroscedastic;

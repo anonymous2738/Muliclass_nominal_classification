@@ -14,6 +14,8 @@ use crate::sampler::Sampler;
 use crate::scaler::{Scaler, ScalerParts};
 use crate::tessellation::{Tessellation, TessellationParts};
 use crate::threads;
+#[cfg(feature = "experimental")]
+use crate::{categorical, contrast, rng};
 
 /// The kept posterior draws, scaled space: the m mean tessellations per
 /// draw; sigma^2 per draw under the Gaussian model; the m' variance
@@ -30,6 +32,9 @@ use crate::threads;
 pub struct Posterior {
     sigma_sq: Vec<f64>,
     tessellations: Vec<Vec<Tessellation>>,
+    #[cfg(feature = "experimental")]
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    categorical_values: Vec<Vec<Vec<f64>>>,
     variance_tessellations: Vec<Vec<Tessellation>>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     cutpoints: Vec<Vec<f64>>,
@@ -46,6 +51,8 @@ impl Posterior {
         Self {
             sigma_sq: Vec::new(),
             tessellations: Vec::new(),
+            #[cfg(feature = "experimental")]
+            categorical_values: Vec::new(),
             variance_tessellations: Vec::new(),
             cutpoints: Vec::new(),
             dfs: Vec::new(),
@@ -62,9 +69,14 @@ impl Posterior {
         cutpoints: Option<Vec<f64>>,
         df: Option<f64>,
         inclusion: Option<(Vec<f64>, f64)>,
+        #[cfg(feature = "experimental")] categorical_values: Option<Vec<Vec<f64>>>,
     ) {
         self.sigma_sq.extend(sigma_sq);
         self.tessellations.push(tessellations);
+        #[cfg(feature = "experimental")]
+        if let Some(values) = categorical_values {
+            self.categorical_values.push(values);
+        }
         self.variance_tessellations.extend(variance_tessellations);
         self.cutpoints.extend(cutpoints);
         self.dfs.extend(df);
@@ -87,6 +99,12 @@ impl Posterior {
     /// The m mean tessellations of each draw.
     pub fn tessellations(&self) -> &[Vec<Tessellation>] {
         &self.tessellations
+    }
+
+    #[cfg(feature = "experimental")]
+    /// Contrast-space cell outputs, grouped by draw and tessellation.
+    pub fn categorical_values(&self) -> &[Vec<Vec<f64>>] {
+        &self.categorical_values
     }
 
     /// The m' variance tessellations of each draw; empty outside the
@@ -123,6 +141,9 @@ impl Posterior {
     pub(crate) fn extend(&mut self, other: &Self) {
         self.sigma_sq.extend_from_slice(&other.sigma_sq);
         self.tessellations.extend_from_slice(&other.tessellations);
+        #[cfg(feature = "experimental")]
+        self.categorical_values
+            .extend_from_slice(&other.categorical_values);
         self.variance_tessellations
             .extend_from_slice(&other.variance_tessellations);
         self.cutpoints.extend_from_slice(&other.cutpoints);
@@ -137,6 +158,9 @@ impl Posterior {
 struct PosteriorParts {
     sigma_sq: Vec<f64>,
     tessellations: Vec<Vec<TessellationParts>>,
+    #[cfg(feature = "experimental")]
+    #[serde(default)]
+    categorical_values: Vec<Vec<Vec<f64>>>,
     #[serde(default)]
     variance_tessellations: Vec<Vec<TessellationParts>>,
     #[serde(default)]
@@ -159,6 +183,8 @@ impl TryFrom<PosteriorParts> for Posterior {
         let PosteriorParts {
             sigma_sq,
             tessellations,
+            #[cfg(feature = "experimental")]
+            categorical_values,
             variance_tessellations,
             cutpoints,
             dfs,
@@ -166,6 +192,10 @@ impl TryFrom<PosteriorParts> for Posterior {
             concentration,
         } = parts;
         let tessellations = tessellation_draws(tessellations)?;
+        #[cfg(feature = "experimental")]
+        if !(categorical_values.is_empty() || categorical_values.len() == tessellations.len()) {
+            return Err(bad("categorical values must be absent or one set per draw"));
+        }
         let variance_tessellations = tessellation_draws(variance_tessellations)?;
         let n_draws = tessellations.len();
         if n_draws == 0 {
@@ -264,6 +294,8 @@ impl TryFrom<PosteriorParts> for Posterior {
         Ok(Self {
             sigma_sq,
             tessellations,
+            #[cfg(feature = "experimental")]
+            categorical_values,
             variance_tessellations,
             cutpoints,
             dfs,
@@ -1489,6 +1521,9 @@ impl Fitted {
         return Err(crate::config::Gated::ORDINAL.requires_feature());
         #[cfg(feature = "experimental")]
         {
+            if let Outcome::Categorical(params) = &self.config.outcome {
+                return self.predict_categorical_probabilities(x, params.categories);
+            }
             let Outcome::Ordinal(params) = &self.config.outcome else {
                 return Err(self.not_applicable("predict_category_probabilities"));
             };
@@ -1523,6 +1558,56 @@ impl Fitted {
             }
             Ok(out)
         }
+    }
+
+    #[cfg(feature = "experimental")]
+    fn predict_categorical_probabilities(
+        &self,
+        x: &Data,
+        categories: usize,
+    ) -> Result<Vec<Vec<f64>>> {
+        data::validate_predict(x, self.scaler.n_cols())?;
+        let geometry = self.geometry()?;
+        geometry.check_codes(x)?;
+        let x_scaled = self.scaler.scale_x(x);
+        let width = categories - 1;
+        let helmert = contrast::normalized_helmert(categories);
+        let values = self.posterior.categorical_values();
+        if values.len() != self.posterior.n_draws() {
+            return Err(Error::InvalidSavedModel {
+                reason: "categorical cell values are missing from the posterior".into(),
+            });
+        }
+        let mut out = vec![vec![0.0; categories]; x.n_rows()];
+        let mut random = rng::chain_rng(0xCA7E_6019);
+        for (structures, draw_values) in self.posterior.tessellations().iter().zip(values) {
+            for row in 0..x.n_rows() {
+                let mut mean = vec![0.0; width];
+                for (tessellation, cell_values) in structures.iter().zip(draw_values) {
+                    let cell = tessellation.nearest(x_scaled.row(row), &geometry).0;
+                    for coordinate in 0..width {
+                        mean[coordinate] += cell_values[cell * width + coordinate];
+                    }
+                }
+                let class_mean = contrast::lift(&helmert, categories, &mean);
+                let probabilities = if categories == 2 {
+                    let p = maths::normal_cdf(mean[0]);
+                    vec![1.0 - p, p]
+                } else {
+                    categorical::choice_probabilities(&class_mean, 32, &mut random)
+                };
+                for (slot, probability) in out[row].iter_mut().zip(probabilities) {
+                    *slot += probability;
+                }
+            }
+        }
+        let scale = 1.0 / self.posterior.n_draws() as f64;
+        for row in &mut out {
+            for probability in row {
+                *probability *= scale;
+            }
+        }
+        Ok(out)
     }
 
     /// The interior cutpoints of each kept draw under the ordinal model,

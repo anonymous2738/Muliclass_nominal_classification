@@ -24,6 +24,8 @@ use crate::geometry::Geometry;
 use crate::maths;
 #[cfg(feature = "experimental")]
 use crate::models::aft::AftOutcome;
+#[cfg(feature = "experimental")]
+use crate::models::categorical::CategoricalOutcome;
 use crate::models::gaussian::GaussianOutcome;
 #[cfg(feature = "experimental")]
 use crate::models::interval_censored::IntervalCensoredOutcome;
@@ -41,6 +43,8 @@ use crate::outcome::{OutcomeModel, RequiredData, Sigma2Mode};
 use crate::rng::{self, Rng};
 use crate::scaler::{self, Scaler};
 use crate::tessellation::Tessellation;
+#[cfg(feature = "experimental")]
+use crate::vector_ensemble::VectorEnsemble;
 
 /// The outcome model in force, one variant per shipped model; the
 /// variance ensemble is not a variant here because it composes with any
@@ -48,6 +52,8 @@ use crate::tessellation::Tessellation;
 #[derive(Debug, Clone)]
 enum Outcome {
     Gaussian(GaussianOutcome),
+    #[cfg(feature = "experimental")]
+    Categorical(CategoricalOutcome),
     Probit(ProbitOutcome),
     #[cfg(feature = "experimental")]
     Tobit(TobitOutcome),
@@ -68,6 +74,8 @@ macro_rules! each_outcome {
     ($self:expr, $outcome:ident => $body:expr) => {
         match $self {
             Outcome::Gaussian($outcome) => $body,
+            #[cfg(feature = "experimental")]
+            Outcome::Categorical($outcome) => $body,
             Outcome::Probit($outcome) => $body,
             #[cfg(feature = "experimental")]
             Outcome::Tobit($outcome) => $body,
@@ -100,11 +108,21 @@ impl Outcome {
         }
     }
 
+    #[cfg(feature = "experimental")]
+    fn as_categorical(&self) -> Option<&CategoricalOutcome> {
+        match self {
+            Outcome::Categorical(outcome) => Some(outcome),
+            _ => None,
+        }
+    }
+
     /// The response the in-sample fit is measured against, where the
     /// working response has been replaced by latents; `None` where the
     /// working response is the observed one.
     fn observed_response(&self) -> Option<&[f64]> {
         match self {
+            #[cfg(feature = "experimental")]
+            Outcome::Categorical(outcome) => Some(outcome.labels()),
             Outcome::Probit(outcome) => Some(outcome.labels()),
             #[cfg(feature = "experimental")]
             Outcome::Tobit(outcome) => Some(outcome.observed()),
@@ -215,6 +233,12 @@ pub struct Sampler {
     /// latent z - c.
     y: Vec<f64>,
     mean: Ensemble<GaussianCells>,
+    #[cfg(feature = "experimental")]
+    categorical_mean: Option<VectorEnsemble>,
+    #[cfg(feature = "experimental")]
+    categorical_utilities: Vec<f64>,
+    #[cfg(feature = "experimental")]
+    categorical_helmert: Vec<f64>,
     outcome: Outcome,
     /// Global sigma^2, scaled space: drawn under the Sampled mode when no
     /// variance ensemble is attached; otherwise the initial value, unused.
@@ -657,6 +681,10 @@ impl Sampler {
             validate_ordinal_labels(y, params.categories)?;
         }
         #[cfg(feature = "experimental")]
+        if let OutcomeConfig::Categorical(params) = &config.outcome {
+            validate_ordinal_labels(y, params.categories)?;
+        }
+        #[cfg(feature = "experimental")]
         if matches!(config.outcome, OutcomeConfig::Aft(_)) && !matches!(extra, Extra::Events(_)) {
             return Err(crate::error::invalid(
                 "outcome",
@@ -700,7 +728,9 @@ impl Sampler {
         let latent_label = |outcome: &OutcomeConfig| {
             matches!(
                 outcome,
-                OutcomeConfig::Probit(_) | OutcomeConfig::Ordinal(_)
+                OutcomeConfig::Probit(_)
+                    | OutcomeConfig::Ordinal(_)
+                    | OutcomeConfig::Categorical(_)
             )
         };
         #[cfg(not(feature = "experimental"))]
@@ -751,6 +781,8 @@ impl Sampler {
             OutcomeConfig::IntervalCensored(_) => IntervalCensoredOutcome::CELL_PRIOR_HALF_WIDTH,
             #[cfg(feature = "experimental")]
             OutcomeConfig::Ordinal(_) => OrdinalOutcome::CELL_PRIOR_HALF_WIDTH,
+            #[cfg(feature = "experimental")]
+            OutcomeConfig::Categorical(_) => ProbitOutcome::CELL_PRIOR_HALF_WIDTH,
             #[cfg(feature = "experimental")]
             OutcomeConfig::StudentT(_) => StudentTOutcome::CELL_PRIOR_HALF_WIDTH,
             #[cfg(feature = "experimental")]
@@ -844,6 +876,15 @@ impl Sampler {
                 config.set_offset(outcome.offset());
                 Outcome::Ordinal(outcome)
             }
+            #[cfg(feature = "experimental")]
+            OutcomeConfig::Categorical(_) => {
+                let mut outcome = CategoricalOutcome::new(match &config.outcome {
+                    OutcomeConfig::Categorical(params) => params.categories,
+                    _ => unreachable!(),
+                });
+                outcome.init(&y_scaled);
+                Outcome::Categorical(outcome)
+            }
             // The limits cross to the scaled response space by the same
             // frozen affine map as the response, so a value at a limit
             // stays exactly at it.
@@ -906,7 +947,7 @@ impl Sampler {
             let (nu_prime, lambda_prime) = scaler::variance_cell_prior(nu, lambda, m_var);
             let variance_prior = Prior {
                 lambda_c: config.variance_params.lambda_c,
-                ..prior
+                ..prior.clone()
             };
             // Every variance cell starts at sigma^2 ^ (1 / m') so the
             // product starts at the initial sigma^2.
@@ -937,11 +978,33 @@ impl Sampler {
         // response, censored rows at a value inside their bounds, a
         // valid latent initialisation; under the probit and ordinal
         // models at 0, refreshed before anything conditions on it.
-        let y = if latent_label(&config.outcome) {
+        #[cfg(feature = "experimental")]
+        let categorical_response = matches!(&config.outcome, OutcomeConfig::Categorical(_));
+        #[cfg(not(feature = "experimental"))]
+        let categorical_response = false;
+        let y = if latent_label(&config.outcome) && !categorical_response {
             vec![0.0; n]
         } else {
             y_scaled
         };
+
+        #[cfg(feature = "experimental")]
+        let (categorical_mean, categorical_utilities, categorical_helmert) =
+            if let OutcomeConfig::Categorical(params) = &config.outcome {
+                (
+                    Some(VectorEnsemble::from_tessellations(
+                        prior.clone(),
+                        &x_scaled,
+                        mean.tessellations().to_vec(),
+                        params.categories - 1,
+                        sigma_mu_sq,
+                    )),
+                    vec![0.0; n * params.categories],
+                    crate::contrast::normalized_helmert(params.categories),
+                )
+            } else {
+                (None, Vec::new(), Vec::new())
+            };
 
         Ok(Self {
             rng,
@@ -951,6 +1014,12 @@ impl Sampler {
             x: x_scaled,
             y,
             mean,
+            #[cfg(feature = "experimental")]
+            categorical_mean,
+            #[cfg(feature = "experimental")]
+            categorical_utilities,
+            #[cfg(feature = "experimental")]
+            categorical_helmert,
             outcome,
             sigma_sq,
             variance,
@@ -974,6 +1043,43 @@ impl Sampler {
     /// cell means | rest.
     pub fn step(&mut self) {
         self.update_noise(true);
+        #[cfg(feature = "experimental")]
+        if let Some(vector) = &mut self.categorical_mean {
+            let categories = self
+                .outcome
+                .as_categorical()
+                .expect("categorical vector state has a categorical outcome")
+                .categories();
+            let n = self.x.n_rows();
+            let width = categories - 1;
+            let mut contrast_response = vec![0.0; n * width];
+            for i in 0..n {
+                let contrast = &vector.total()[i * width..(i + 1) * width];
+                let mean = crate::contrast::lift(&self.categorical_helmert, categories, contrast);
+                let utilities =
+                    &mut self.categorical_utilities[i * categories..(i + 1) * categories];
+                crate::categorical::update_utilities(
+                    utilities,
+                    &mean,
+                    self.y[i] as usize,
+                    &mut self.rng,
+                );
+                let projected =
+                    crate::contrast::project(&self.categorical_helmert, categories, utilities);
+                contrast_response[i * width..(i + 1) * width].copy_from_slice(&projected);
+            }
+            vector.sweep(&self.x, &contrast_response, &mut self.rng);
+        } else {
+            self.mean.sweep(
+                &self.x,
+                &self.y,
+                &self.precision,
+                &mut self.rng,
+                #[cfg(test)]
+                self.breakage,
+            );
+        }
+        #[cfg(not(feature = "experimental"))]
         self.mean.sweep(
             &self.x,
             &self.y,
@@ -1234,13 +1340,24 @@ impl Sampler {
         #[cfg(not(feature = "experimental"))]
         let df = None;
         let inclusion = self.inclusion_state().map(|(s, theta)| (s.to_vec(), theta));
+        #[cfg(feature = "experimental")]
+        let mean_tessellations = self.categorical_mean.as_ref().map_or_else(
+            || self.mean.tessellations().to_vec(),
+            |mean| mean.tessellations().to_vec(),
+        );
+        #[cfg(not(feature = "experimental"))]
+        let mean_tessellations = self.mean.tessellations().to_vec();
         self.kept.push(
             sigma_sq,
-            self.mean.tessellations().to_vec(),
+            mean_tessellations,
             variance,
             cutpoints,
             df,
             inclusion,
+            #[cfg(feature = "experimental")]
+            self.categorical_mean
+                .as_ref()
+                .map(|mean| mean.values().to_vec()),
         );
         self.accumulate_fit();
     }

@@ -61,6 +61,10 @@ pub enum Outcome {
     /// identification. Experimental (`docs/experimental.md`).
     #[cfg(feature = "experimental")]
     Ordinal(OrdinalParams),
+    /// y in {0, ..., K - 1} nominal, with independent unit-variance latent
+    /// utilities and a sum-to-zero contrast representation. Experimental.
+    #[cfg(feature = "experimental")]
+    Categorical(CategoricalParams),
     /// y = f(x) + e, e ~ sigma t_df: the independent Student-t model of
     /// Geweke (1993), fitted as a scale mixture of normals with
     /// per-observation Gamma weights. The error degrees of freedom are
@@ -95,6 +99,7 @@ enum StableOutcome {
     Aft(serde::de::IgnoredAny),
     IntervalCensored(serde::de::IgnoredAny),
     Ordinal(serde::de::IgnoredAny),
+    Categorical(serde::de::IgnoredAny),
     StudentT(serde::de::IgnoredAny),
     Laplace(serde::de::IgnoredAny),
 }
@@ -109,6 +114,7 @@ impl From<StableOutcome> for Outcome {
             StableOutcome::Aft(_) => Outcome::Gated(Gated::AFT),
             StableOutcome::IntervalCensored(_) => Outcome::Gated(Gated::INTERVAL_CENSORED),
             StableOutcome::Ordinal(_) => Outcome::Gated(Gated::ORDINAL),
+            StableOutcome::Categorical(_) => Outcome::Gated(Gated::CATEGORICAL),
             StableOutcome::StudentT(_) => Outcome::Gated(Gated::STUDENT_T),
             StableOutcome::Laplace(_) => Outcome::Gated(Gated::LAPLACE),
         }
@@ -134,6 +140,7 @@ impl Gated {
     pub(crate) const AFT: Self = Gated("the `aft` outcome");
     pub(crate) const INTERVAL_CENSORED: Self = Gated("the `interval_censored` outcome");
     pub(crate) const ORDINAL: Self = Gated("the `ordinal` outcome");
+    pub(crate) const CATEGORICAL: Self = Gated("the `categorical` outcome");
     pub(crate) const STUDENT_T: Self = Gated("the `student_t` outcome");
     pub(crate) const LAPLACE: Self = Gated("the `laplace` outcome");
 
@@ -207,6 +214,13 @@ impl Outcome {
         })
     }
 
+    /// The label-symmetric nominal categorical model over `categories`
+    /// unordered categories. Experimental.
+    #[cfg(feature = "experimental")]
+    pub fn categorical(categories: usize) -> Self {
+        Outcome::Categorical(CategoricalParams { categories })
+    }
+
     /// The Student-t outcome with the error degrees of freedom fixed at
     /// `df` and the default sigma^2 prior. Experimental.
     #[cfg(feature = "experimental")]
@@ -246,6 +260,7 @@ impl Outcome {
             Outcome::Aft(AftParams::default()),
             Outcome::IntervalCensored(IntervalCensoredParams::default()),
             Outcome::Ordinal(OrdinalParams::default()),
+            Outcome::Categorical(CategoricalParams::default()),
             Outcome::StudentT(StudentTParams::default()),
             Outcome::Laplace(LaplaceParams::default()),
         ];
@@ -272,6 +287,8 @@ impl Outcome {
             #[cfg(feature = "experimental")]
             Outcome::Ordinal(_) => Sigma2Mode::Fixed(1.0),
             #[cfg(feature = "experimental")]
+            Outcome::Categorical(_) => Sigma2Mode::Fixed(1.0),
+            #[cfg(feature = "experimental")]
             Outcome::StudentT(_) => Sigma2Mode::Sampled,
             #[cfg(feature = "experimental")]
             Outcome::Laplace(_) => Sigma2Mode::Sampled,
@@ -293,6 +310,8 @@ impl Outcome {
             Outcome::IntervalCensored(_) => RequiredData::Continuous,
             #[cfg(feature = "experimental")]
             Outcome::Ordinal(_) => RequiredData::Ordinal,
+            #[cfg(feature = "experimental")]
+            Outcome::Categorical(_) => RequiredData::Categorical,
             #[cfg(feature = "experimental")]
             Outcome::StudentT(_) => RequiredData::Continuous,
             #[cfg(feature = "experimental")]
@@ -455,6 +474,26 @@ impl Default for OrdinalParams {
             offset: None,
             cutpoint_sd: 1.0,
         }
+    }
+}
+
+/// The label-symmetric nominal categorical outcome's parameters. The latent
+/// utility covariance is fixed to the identity and the mean is represented
+/// in the sum-to-zero contrast subspace. Experimental.
+#[cfg(feature = "experimental")]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CategoricalParams {
+    /// Number of unordered categories K, at least 2; the response holds
+    /// integer codes 0 to K - 1.
+    pub categories: usize,
+}
+
+#[cfg(feature = "experimental")]
+impl Default for CategoricalParams {
+    fn default() -> Self {
+        Self { categories: 2 }
     }
 }
 
@@ -1219,6 +1258,8 @@ impl Config {
             #[cfg(feature = "experimental")]
             (Outcome::Ordinal(_), _) => "ordinal",
             #[cfg(feature = "experimental")]
+            (Outcome::Categorical(_), _) => "categorical",
+            #[cfg(feature = "experimental")]
             (Outcome::StudentT(_), _) => "student_t",
             #[cfg(feature = "experimental")]
             (Outcome::Laplace(_), _) => "laplace",
@@ -1276,6 +1317,11 @@ impl Config {
             Outcome::Laplace(params) => (params.nu, params.q),
             #[cfg(feature = "experimental")]
             Outcome::Ordinal(_) => {
+                let defaults = GaussianParams::default();
+                (defaults.nu, defaults.q)
+            }
+            #[cfg(feature = "experimental")]
+            Outcome::Categorical(_) => {
                 let defaults = GaussianParams::default();
                 (defaults.nu, defaults.q)
             }
@@ -1477,6 +1523,15 @@ impl Config {
                     return Err(invalid(
                         "cutpoint_sd",
                         format!("must be finite and positive, got {}", params.cutpoint_sd),
+                    ));
+                }
+            }
+            #[cfg(feature = "experimental")]
+            Outcome::Categorical(params) => {
+                if params.categories < 2 {
+                    return Err(invalid(
+                        "categories",
+                        format!("must be at least 2, got {}", params.categories),
                     ));
                 }
             }
@@ -1781,7 +1836,7 @@ mod tests {
         #[cfg(not(feature = "experimental"))]
         assert_eq!(names, ["gaussian", "probit"]);
         #[cfg(feature = "experimental")]
-        assert_eq!(names.len(), 8, "{names:?}");
+        assert_eq!(names.len(), 9, "{names:?}");
     }
 
     #[test]

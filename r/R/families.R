@@ -234,6 +234,26 @@ ordinal_outcome <- function(categories = NULL, offset = NULL,
   )
 }
 
+#' The label-symmetric nominal categorical outcome family
+#'
+#' `r lifecycle::badge("experimental")`
+#'
+#' A K-class latent-utility model with independent unit-variance errors and
+#' a sum-to-zero contrast mean. The cell outputs are vector-valued in the
+#' K - 1 contrast coordinates and share each tessellation's partition.
+#'
+#' @param categories Number of unordered categories K, at least 2. `NULL`,
+#'   the default, resolves from the factor response at fit.
+#'
+#' @return An object of class
+#'   `c("thiessen_categorical", "thiessen_outcome")`.
+#' @export
+categorical_outcome <- function(categories = NULL) {
+  lifecycle::signal_stage("experimental", "categorical_outcome()")
+  check_whole_number(categories, min = 2, allow_null = TRUE)
+  new_outcome("categorical", list(categories = categories))
+}
+
 #' The Student-t outcome family
 #'
 #' `r lifecycle::badge("experimental")`

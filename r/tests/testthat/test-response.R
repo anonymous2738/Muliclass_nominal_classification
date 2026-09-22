@@ -53,16 +53,20 @@ test_that("a Surv of another type is rejected by name", {
   )
 })
 
-test_that("a factor of more than two unordered levels is rejected", {
+test_that("a factor of more than two unordered levels selects categorical", {
+  skip_if_not(core_experimental())
   fixture <- small_fixture()
   n <- nrow(fixture$x)
   y <- factor(c("a", "b", "c")[(seq_len(n) %% 3) + 1])
 
-  expect_error(
-    thiessen(fixture$x, y, small_control(), seed = 1, chains = 1),
-    "ordered",
-    class = "thiessen_error"
+  fit <- suppressWarnings(
+    thiessen(fixture$x, y, small_control(), seed = 1, chains = 1)
   )
+  expect_identical(attr(fit$control$outcome, "kind"), "categorical")
+  probabilities <- predict(fit, type = "probs")
+  expect_equal(ncol(probabilities), 3L)
+  expect_equal(rowSums(probabilities), rep(1, nrow(probabilities)), tolerance = 1e-12)
+  expect_identical(attr(categorical_outcome(), "kind"), "categorical")
 })
 
 test_that("the control prints an unnamed family as taken from the response", {

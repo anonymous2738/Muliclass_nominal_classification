@@ -8,8 +8,8 @@
 #' A `survival::Surv` object of type `"right"` selects the AFT family and
 #' one of type `"interval"` (the `"interval2"` encoding) the
 #' interval-censored family; an ordered factor selects the ordinal family,
-#' a two-level factor the probit family, and a numeric vector the Gaussian
-#' family.
+#' an unordered factor with at least three levels the categorical family, a
+#' two-level factor the probit family, and a numeric vector the Gaussian family.
 #'
 #' @param y The response as the caller gave it.
 #' @param call The calling environment to report.
@@ -42,7 +42,8 @@ as_response <- function(y, call = rlang::caller_env()) {
   new_response("plain", "numeric", y = as.double(y))
 }
 
-#' A factor response: ordered as ordinal codes, two levels as labels
+#' A factor response: ordered as ordinal codes, unordered multiclass as
+#' nominal codes, and two levels as probit labels.
 #'
 #' The codes are 0 to K - 1 with the first level as 0, as `glm` treats a
 #' factor response and `MASS::polr` an ordered one.
@@ -60,10 +61,7 @@ factor_response <- function(y, call) {
     return(new_response("plain", "ordered", y = codes, levels = levels(y)))
   }
   if (nlevels(y) != 2L) {
-    thiessen_abort(
-      "A factor response must have two levels, or be an ordered factor.",
-      call = call
-    )
+    return(new_response("plain", "categorical", y = codes, levels = levels(y)))
   }
   new_response("plain", "binary", y = codes, levels = levels(y))
 }
@@ -156,6 +154,7 @@ SHAPE_FAMILY <- c(
   numeric = "gaussian",
   binary = "probit",
   ordered = "ordinal",
+  categorical = "categorical",
   right = "aft",
   interval = "interval_censored"
 )
@@ -171,6 +170,7 @@ FAMILY_SHAPES <- list(
   laplace = "numeric",
   probit = c("binary", "numeric"),
   ordinal = "ordered",
+  categorical = "categorical",
   aft = "right",
   interval_censored = "interval"
 )
@@ -186,6 +186,7 @@ shape_label <- function(shape) {
     numeric = "a numeric vector",
     binary = "a two-level factor",
     ordered = "an ordered factor",
+    categorical = "an unordered factor with at least three levels",
     right = "a `Surv` object of type \"right\"",
     interval = "a `Surv` object of type \"interval\""
   )
@@ -269,6 +270,24 @@ resolve_family.thiessen_ordinal <- function(outcome, response,
   outcome
 }
 
+#' @export
+resolve_family.thiessen_categorical <- function(outcome, response,
+                                                call = rlang::caller_env()) {
+  categories <- length(response$levels)
+  if (is.null(outcome$categories)) {
+    outcome$categories <- categories
+  } else if (outcome$categories != categories) {
+    thiessen_abort(
+      sprintf(
+        "`outcome` names %d categories but the response has %d levels.",
+        outcome$categories, categories
+      ),
+      call = call
+    )
+  }
+  outcome
+}
+
 #' The outcome family a response selects, at its defaults
 #'
 #' @param response An object of class `"thiessen_response"`.
@@ -280,6 +299,7 @@ family_of <- function(response) {
     gaussian = gaussian_outcome(),
     probit = probit_outcome(),
     ordinal = ordinal_outcome(categories = length(response$levels)),
+    categorical = categorical_outcome(categories = length(response$levels)),
     aft = aft_outcome(),
     interval_censored = interval_censored_outcome()
   )

@@ -113,8 +113,12 @@
 
 #[cfg(test)]
 mod broken;
+#[cfg(feature = "experimental")]
+mod categorical;
 mod cells;
 mod config;
+#[cfg(feature = "experimental")]
+mod contrast;
 mod data;
 mod ensemble;
 mod error;
@@ -130,14 +134,16 @@ mod sampler;
 mod scaler;
 mod tessellation;
 mod threads;
+#[cfg(feature = "experimental")]
+mod vector_ensemble;
 
 /// The crate version, as the bindings report it.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(feature = "experimental")]
 pub use config::{
-    AftParams, Basis, DegreesOfFreedom, Inclusion, IntervalCensoredParams, LaplaceParams,
-    Membership, OrdinalParams, StudentTParams, TobitParams,
+    AftParams, Basis, CategoricalParams, DegreesOfFreedom, Inclusion, IntervalCensoredParams,
+    LaplaceParams, Membership, OrdinalParams, StudentTParams, TobitParams,
 };
 pub use config::{
     CellParams, Config, GaussianParams, GeneralParams, GeometryParams, Outcome, ProbitParams,
