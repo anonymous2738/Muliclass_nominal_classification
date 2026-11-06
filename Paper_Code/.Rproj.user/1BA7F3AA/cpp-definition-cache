@@ -1,0 +1,235 @@
+[
+    {
+        "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+        "file_last_write": 1787735716.0,
+        "definitions": [
+            {
+                "usr": "c:addi_vortes_code.cpp@286@macro@R_NO_REMAP",
+                "kind": 9,
+                "parent_name": "",
+                "name": "R_NO_REMAP",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 14,
+                "column": 9,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@in_vector#I#&1$@N@std@S@vector>#I#$@N@std@S@allocator>#I#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "in_vector(int, const std::vector<int> &)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 25,
+                "column": 6,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@S@Hypers",
+                "kind": 3,
+                "parent_name": "",
+                "name": "Hypers",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 29,
+                "column": 10,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@S@Hypers@F@UpdateSigma#&1I#",
+                "kind": 7,
+                "parent_name": "Hypers",
+                "name": "UpdateSigma(const Eigen::VectorXd &)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 41,
+                "column": 10,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@S@PosteriorStats",
+                "kind": 3,
+                "parent_name": "",
+                "name": "PosteriorStats",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 50,
+                "column": 10,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@S@Tessellation",
+                "kind": 3,
+                "parent_name": "",
+                "name": "Tessellation",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 58,
+                "column": 10,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@remaining_mass_from_dims#*1I#I#*1d#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "remaining_mass_from_dims(const int *, int, const double *)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 70,
+                "column": 10,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@log_sum_exp_vec#&1$@N@std@S@vector>#d#$@N@std@S@allocator>#d#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "log_sum_exp_vec(const std::vector<double> &)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 82,
+                "column": 10,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@build_unordered_subset_dp#*1I#I#*1d#&$@N@std@S@vector>#d#$@N@std@S@allocator>#d#S2_#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "build_unordered_subset_dp(const int *, int, const double *, std::vector<double> &, std::vector<double> &)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 98,
+                "column": 8,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@log_unordered_dimension_prior#*1I#I#*1d#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "log_unordered_dimension_prior(const int *, int, const double *)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 172,
+                "column": 10,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@sample_order_given_unordered_set#*1I#I#*1d#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "sample_order_given_unordered_set(const int *, int, const double *)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 187,
+                "column": 20,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@log_varsel_struct_ratio_modelB#*1I#I#S0_#I#*1d#&1$@N@std@N@__cxx11@S@basic_string>#C#$@N@std@S@char_traits>#C#$@N@std@S@allocator>#C#I#I#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "log_varsel_struct_ratio_modelB(const int *, int, const int *, int, const double *, const std::string &, int, int)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 261,
+                "column": 10,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@calc_acceptance_hard#&1$@N@std@S@vector>#d#$@N@std@S@allocator>#d#S0_#S0_#S0_#I#I#I#I#d#&1$@N@std@N@__cxx11@S@basic_string>#C#$@N@std@S@char_traits>#C#$@N@std@S@allocator>#C#d#d#d#I#I#d#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "calc_acceptance_hard(const std::vector<double> &, const std::vector<double> &, const std::vector<double> &, const std::vector<double> &, int, int, int, int, double, const std::string &, double, double, double, int, int, double)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 356,
+                "column": 10,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@calc_acceptance_soft#&1$@aN@S@PosteriorStats#S0_#I#I#I#I#&1$@N@std@N@__cxx11@S@basic_string>#C#$@N@std@S@char_traits>#C#$@N@std@S@allocator>#C#&1$@aN@S@Hypers#I#d#d#I#d#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "calc_acceptance_soft(const (anonymous namespace)::PosteriorStats &, const (anonymous namespace)::PosteriorStats &, int, int, int, int, const std::string &, const (anonymous namespace)::Hypers &, int, double, double, int, double)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 463,
+                "column": 10,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@sample_mu_hard#I#&1$@N@std@S@vector>#d#$@N@std@S@allocator>#d#&1$@N@std@S@vector>#I#$@N@std@S@allocator>#I#d#d#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "sample_mu_hard(int, const std::vector<double> &, const std::vector<int> &, double, double)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 551,
+                "column": 23,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@sample_sigma_squared_cpp#I#d#d#*1d#S0_#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "sample_sigma_squared_cpp(int, double, double, const double *, const double *)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 575,
+                "column": 10,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@calculate_distances_hard#*1d#S0_#S0_#S0_#*1I#S1_#S1_#I#&1$@N@std@N@__cxx11@S@basic_string>#C#$@N@std@S@char_traits>#C#$@N@std@S@allocator>#C#I#I#I#I#I#*d#*I#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "calculate_distances_hard(const double *, const double *, const double *, const double *, const int *, const int *, const int *, int, const std::string &, int, int, int, int, int, double *, int *)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 596,
+                "column": 8,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@build_sqdist#*1d#I#&1$@N@std@S@vector>#d#$@N@std@S@allocator>#d#I#S1_#I#&1$@N@std@S@vector>#I#$@N@std@S@allocator>#I#I#S4_#I#&1I#&1$@N@std@N@__cxx11@S@basic_string>#C#$@N@std@S@char_traits>#C#$@N@std@S@allocator>#C#I#&I#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "build_sqdist(const double *, int, const std::vector<double> &, int, const std::vector<double> &, int, const std::vector<int> &, int, const std::vector<int> &, int, const Eigen::MatrixXd &, const std::string &, int, Eigen::MatrixXd &)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 838,
+                "column": 8,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@build_weights#&1I#I#d#&I#d#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "build_weights(const Eigen::MatrixXd &, int, double, Eigen::MatrixXd &, double)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 973,
+                "column": 8,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@build_stats#&1I#S0_#&1$@aN@S@Hypers#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "build_stats(const Eigen::MatrixXd &, const Eigen::VectorXd &, const (anonymous namespace)::Hypers &)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 1028,
+                "column": 18,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@update_mu_soft#&$@aN@S@Tessellation#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "update_mu_soft((anonymous namespace)::Tessellation &)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 1062,
+                "column": 8,
+                "hidden": false
+            },
+            {
+                "usr": "c:addi_vortes_code.cpp@aN@F@propose_tessellation_cpp#*$@S@SEXPREC#S0_#S0_#S0_#S0_#S0_#",
+                "kind": 6,
+                "parent_name": "",
+                "name": "propose_tessellation_cpp(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP)",
+                "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/addi_vortes_code.cpp",
+                "line": 1077,
+                "column": 8,
+                "hidden": false
+            }
+        ],
+        "hidden": false
+    },
+    {
+        "file": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/src/init.c",
+        "file_last_write": 1787734433.0,
+        "definitions": [],
+        "hidden": false
+    }
+]

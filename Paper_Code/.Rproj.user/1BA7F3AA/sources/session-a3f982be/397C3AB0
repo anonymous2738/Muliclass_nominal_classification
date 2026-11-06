@@ -1,0 +1,26 @@
+{
+    "id": "397C3AB0",
+    "path": "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/Additional_paper_scripts/Other_simulated_data_graphs.R",
+    "project_path": "Additional_paper_scripts/Other_simulated_data_graphs.R",
+    "type": "r_source",
+    "hash": "0",
+    "contents": "",
+    "dirty": false,
+    "created": 1789373127592.0,
+    "source_on_save": false,
+    "relative_order": 6,
+    "properties": {
+        "source_window_id": "",
+        "Source": "Source",
+        "cursorPosition": "261,0",
+        "scrollLine": "247"
+    },
+    "folds": "20|1|40|0|\n43|1|98|0|\n101|1|129|0|\n132|1|168|0|\n171|1|190|0|\n193|1|223|0|\n226|1|243|0|\n277|1|314|0|\n317|1|362|0|\n438|1|471|0|\n474|1|568|0|\n571|1|643|0|\n",
+    "lastKnownWriteTime": 1787666938,
+    "encoding": "UTF-8",
+    "collab_server": "",
+    "source_window": "",
+    "last_content_update": 1789373847988,
+    "read_only": false,
+    "read_only_alternatives": []
+}

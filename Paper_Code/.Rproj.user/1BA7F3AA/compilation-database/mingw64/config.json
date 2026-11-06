@@ -1,0 +1,25 @@
+{
+    "args": [
+        "-std=gnu++17",
+        "-IC:/PROGRA~1/R/R-45~1.1/include",
+        "-DNDEBUG",
+        "-IC:/Users/jd191252/AppData/Local/R/win-library/4.5/Rcpp/include",
+        "-IC:/Users/jd191252/AppData/Local/R/win-library/4.5/RcppEigen/include",
+        "-DEIGEN_DONT_VECTORIZE",
+        "-nostdinc",
+        "-IC:/rtools45/x86_64-w64-mingw32.static.posix/bin/../lib/gcc/x86_64-w64-mingw32.static.posix/14.3.0/include/c++",
+        "-IC:/rtools45/x86_64-w64-mingw32.static.posix/bin/../lib/gcc/x86_64-w64-mingw32.static.posix/14.3.0/include/c++/x86_64-w64-mingw32.static.posix",
+        "-IC:/rtools45/x86_64-w64-mingw32.static.posix/bin/../lib/gcc/x86_64-w64-mingw32.static.posix/14.3.0/include/c++/backward",
+        "-IC:/rtools45/x86_64-w64-mingw32.static.posix/bin/../lib/gcc/x86_64-w64-mingw32.static.posix/14.3.0/include",
+        "-IC:/rtools45/x86_64-w64-mingw32.static.posix/bin/../lib/gcc/x86_64-w64-mingw32.static.posix/14.3.0/../../../../include",
+        "-IC:/rtools45/x86_64-w64-mingw32.static.posix/bin/../lib/gcc/x86_64-w64-mingw32.static.posix/14.3.0/include-fixed",
+        "-include",
+        "C:/Users/jd191252/Downloads/Soft_AddiVortes-Variable_selection/.Rproj.user/1BA7F3AA/compilation-database/mingw64/cpp-definitions.h"
+    ],
+    "pch": "RcppEigen",
+    "is_cpp": true,
+    "hash": "1776822491",
+    "compiler": "588193333979124157",
+    "rversion": "4.5.1",
+    "dbversion": 4
+}

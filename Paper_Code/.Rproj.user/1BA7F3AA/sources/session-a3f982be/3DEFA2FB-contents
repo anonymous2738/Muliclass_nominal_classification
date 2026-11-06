@@ -1,0 +1,56 @@
+# Sys.setenv(THIESSEN_EXPERIMENTAL = "1")
+# remotes::install_github("l-thomson/thiessen", subdir = "r")
+
+library(thiessen)
+ 
+# 1. Configure the model
+control <- thiessen_control(
+  outcome = gaussian_outcome(nu = 6, q = 0.85),
+  mean_params = term_params(
+    tessellations = 200,  
+    lambda_c = 4,
+    structure = structure_params(                          # Maps to Omega = 1.5
+      inclusion = dart_inclusion(           # Maps to varSelMode = 2 (DART)
+        a = a_alpha_val,                    # Maps to a_alpha = a_alpha_val
+        b = b_alpha_val,
+        rho=200# Maps to b_alpha = b_alpha_val                   # Maps to alpha = alpha_val
+      ),
+      omega = 1.5
+    ),
+  ),
+  general_params = general_params(
+    burn_in = 10000,                         # Maps to mcmcBurnIn = 2500
+    draws = 10000,                           # Maps to totalMCMCIter(5000) - mcmcBurnIn(2500)
+    thinning = 1                            # Maps to thinning = 1
+  )
+)
+# 2. Run the fit
+Model_AddiVortes_rust <- thiessen(
+  x = X_train,
+  y = training_data$Y,
+  control = control,
+  chains = 1,                               # Maps to numChains = 1
+  seed = 1                                  # (Optional) set a seed for reproducibility
+)
+
+pred_addivortes_dir    <- predict(Model_AddiVortes_dir, as.matrix(X_test), showProgress = FALSE)
+pred_addivortes_rust<- predict(Model_AddiVortes_rust,as.matrix(X_test))
+print(paste("c++: ", sqrt(mean((Y_test_mu - pred_addivortes_dir)^2))))
+print(paste("Rust: ", sqrt(mean((Y_test_mu - pred_addivortes_rust)^2))))
+
+#library(posterior)
+
+# Extract the draws
+draws <- as_draws_df(Model_AddiVortes_rust)
+
+# Look at the mean inclusion weight for each covariate
+summarise_draws(draws, "mean", "sd")
+
+#library(dplyr)
+
+# Extract the draws
+draws <- as_draws_df(Model_AddiVortes_rust)
+
+# Filter the summary to only show the DART prior variables
+summarise_draws(draws, "mean", "sd") %>% 
+  filter(grepl("inclusion_weight|concentration", variable))
