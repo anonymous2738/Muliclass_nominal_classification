@@ -1,1 +1,7 @@
-{}
+{
+  "r.sessionWatcher": true,
+  "r.plot.backend": "httpgd",
+  "r.session.viewers.viewColumn": {
+    "plot": "Beside"
+  }
+}

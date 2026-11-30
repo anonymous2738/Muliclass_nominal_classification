@@ -10,6 +10,7 @@ test_that("the default control is the published configuration", {
   expect_null(control$variance_params)
   expect_identical(control$general_params$burn_in, 200)
   expect_identical(control$general_params$draws, 1000)
+  expect_identical(control$general_params$categorical_prediction_sims, 32)
 })
 
 test_that("the groups are the four of the core's configuration", {
@@ -62,6 +63,21 @@ test_that("the core rejects an invalid value at construction", {
                class = "thiessen_error")
   expect_error(thiessen_control(tessellations = 0),
                class = "thiessen_error")
+  expect_error(general_params(categorical_prediction_sims = 0),
+               class = "thiessen_error")
+})
+
+test_that("categorical prediction simulation count is configurable", {
+  control <- thiessen_control(
+    general_params = general_params(categorical_prediction_sims = 128)
+  )
+
+  expect_identical(control$general_params$categorical_prediction_sims, 128)
+  expect_identical(
+    jsonlite::fromJSON(config_json(control), simplifyVector = FALSE)$general_params$
+      categorical_prediction_sims,
+    128L
+  )
 })
 
 test_that("a variance ensemble under the probit family is refused", {

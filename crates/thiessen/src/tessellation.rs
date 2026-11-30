@@ -93,6 +93,9 @@ impl Tessellation {
 
     /// The nearest centre to `row` and its key; ties go to the lowest index.
     pub(crate) fn nearest(&self, row: &[f64], geometry: &Geometry) -> (usize, f64) {
+        if geometry.is_plain() && !self.dims.is_empty() {
+            return nearest_plain(self, row);
+        }
         let mut best = f64::INFINITY;
         let mut best_cell = 0;
         for k in 0..self.n_cells() {
@@ -658,6 +661,29 @@ mod tests {
         assert_eq!(t.value_at(&[0.75], &g), 3.0);
         assert_eq!(t.n_cells(), 3);
         assert_eq!(t.n_dims(), 1);
+    }
+
+    #[test]
+    fn plain_nearest_matches_general_distance_calculation() {
+        let mut rng = chain_rng(91);
+        let geometry = Geometry::euclidean(8);
+        for _ in 0..100 {
+            let t = random_tessellation(8, 7, 4, &mut rng);
+            let x = random_data(20, 8, &mut rng);
+            for i in 0..x.n_rows() {
+                let row = x.row(i);
+                let mut expected = (0, f64::INFINITY);
+                for k in 0..t.n_cells() {
+                    let key = t.key(row, k, &geometry);
+                    if key < expected.1 {
+                        expected = (k, key);
+                    }
+                }
+                let actual = t.nearest(row, &geometry);
+                assert_eq!(actual.0, expected.0);
+                assert_eq!(actual.1.to_bits(), expected.1.to_bits());
+            }
+        }
     }
 
     #[test]

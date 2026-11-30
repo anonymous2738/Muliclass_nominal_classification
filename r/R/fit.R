@@ -132,6 +132,16 @@
 #'   R's stream, so [set.seed()] governs; a whole number in `[0, 2^53]`
 #'   passes to the core unchanged, so the same value reproduces the same
 #'   draws for a given package version and platform.
+#' @param x_test Optional test covariates for a memory-saving classification
+#'   fit. For probit and categorical outcomes, supplying these accumulates
+#'   posterior mean probabilities during sampling instead of saving posterior
+#'   tessellations. `predict(fit)` then returns the test probabilities; new
+#'   data, individual draws and convergence diagnostics are unavailable.
+#'   Use the same input type as for `predict()` on an ordinary fit. `NULL`
+#'   retains the ordinary fitted model and its full prediction capabilities.
+#'   With multiple categorical chains, independent Monte Carlo streams are
+#'   used for prediction, so estimates can differ slightly from an ordinary
+#'   fit with the same seed.
 #' @param ... Passed to the method.
 #'
 #' @return An object of class `"thiessen"`: a list with the fitted state,
@@ -142,7 +152,9 @@
 #'   numeric response, the factor codes, or under a censored family the
 #'   observed values on the model's scale, the log times under the AFT
 #'   family), the fitted values, the residuals against that response, the
-#'   hardhat blueprint where one applies, and the call.
+#'   hardhat blueprint where one applies, and the call. With `x_test`, a
+#'   `"thiessen_test_fit"` containing only the mean test probabilities,
+#'   schedule metadata and call, not posterior draws or diagnostics.
 #'
 #' @references
 #' Chipman, H. A., George, E. I. and McCulloch, R. E. (2010). BART: Bayesian
@@ -184,19 +196,19 @@ thiessen <- function(x, ...) {
 #' @export
 thiessen.default <- function(x, y, control = thiessen_control(), seed = NULL,
                              chains = 4,
-                             threads = getOption("mc.cores", 1L), ...) {
+                             threads = getOption("mc.cores", 1L), x_test = NULL, ...) {
   rlang::check_dots_empty()
   design <- as_design(x)
   response <- as_response(y)
   new_fit(design, response, control, seed, chains, threads,
-          generic_call(match.call()))
+          generic_call(match.call()), x_test = x_test)
 }
 
 #' @rdname thiessen
 #' @export
 thiessen.data.frame <- function(x, y, control = thiessen_control(),
                                 seed = NULL, chains = 4,
-                                threads = getOption("mc.cores", 1L), ...) {
+                                threads = getOption("mc.cores", 1L), x_test = NULL, ...) {
   rlang::check_dots_empty()
   molded <- core_call(
     hardhat::mold(~ ., data = x, blueprint = blueprint_for(control))
@@ -207,14 +219,14 @@ thiessen.data.frame <- function(x, y, control = thiessen_control(),
   )
   response <- as_response(y)
   new_fit(design, response, control, seed, chains, threads,
-          generic_call(match.call()), blueprint = molded$blueprint)
+          generic_call(match.call()), blueprint = molded$blueprint, x_test = x_test)
 }
 
 #' @rdname thiessen
 #' @export
 thiessen.formula <- function(formula, data, control = thiessen_control(),
                              seed = NULL, chains = 4,
-                             threads = getOption("mc.cores", 1L), ...) {
+                             threads = getOption("mc.cores", 1L), x_test = NULL, ...) {
   rlang::check_dots_empty()
   molded <- core_call(
     hardhat::mold(formula, data, blueprint = blueprint_for(control))
@@ -225,7 +237,7 @@ thiessen.formula <- function(formula, data, control = thiessen_control(),
   )
   response <- encode_response(molded$outcomes)
   new_fit(design, response, control, seed, chains, threads,
-          generic_call(match.call()), blueprint = molded$blueprint)
+          generic_call(match.call()), blueprint = molded$blueprint, x_test = x_test)
 }
 
 #' The method call with the generic's name, so `update()` can re-evaluate it
@@ -252,7 +264,7 @@ generic_call <- function(call) {
 #' @return An object of class `"thiessen"`.
 #' @noRd
 new_fit <- function(design, response, control, seed, chains, threads, call,
-                    blueprint = NULL, call_env = rlang::caller_env()) {
+                    blueprint = NULL, x_test = NULL, call_env = rlang::caller_env()) {
   if (response$n != nrow(design)) {
     thiessen_abort(
       sprintf(
@@ -267,6 +279,19 @@ new_fit <- function(design, response, control, seed, chains, threads, call,
   chains <- resolve_chains(chains, call = call_env)
   threads <- resolve_threads(threads, call = call_env)
   resolved <- resolve_seed(seed, call = call_env)
+  test_design <- NULL
+  if (!is.null(x_test)) {
+    kind <- attr(control$outcome, "kind")
+    if (!kind %in% c("probit", "categorical")) {
+      thiessen_abort("`x_test` is supported only for probit and categorical outcomes.",
+                     call = call_env)
+    }
+    if (control$general_params$draws < 1L) {
+      thiessen_abort("`x_test` requires at least one retained draw.", call = call_env)
+    }
+    test_design <- predict_design(list(x = design, blueprint = blueprint), x_test,
+                                  call = call_env)
+  }
   # The progressor's life must span the whole fit, so the count never ends
   # it: `auto_finish` would close the handler on the last step, and the
   # frame this progressor belongs to exits when the fit is complete.
@@ -277,9 +302,28 @@ new_fit <- function(design, response, control, seed, chains, threads, call,
   )
   fit <- core_call(
     run_schedule(control, design, response, resolved, chains, threads,
-                 report, phase_steps[["pooling"]]),
+                 report, phase_steps[["pooling"]], test_design),
     call = call_env
   )
+  if (!is.null(test_design)) {
+    for (warning in fit$warnings) {
+      rlang::warn(warning, class = "thiessen_warning")
+    }
+    probabilities <- fit$probabilities
+    colnames(probabilities) <- if (is.null(response$levels)) {
+      c("0", "1")
+    } else {
+      response$levels
+    }
+    report(amount = phase_steps[["saving"]] + phase_steps[["summarising"]])
+    return(structure(
+      list(
+        probabilities = probabilities, outcome = kind, n_chains = chains,
+        n_draws = fit$n_draws, seed = resolved, call = call
+      ),
+      class = "thiessen_test_fit"
+    ))
+  }
   assemble_fit(fit, design, response, resolved, call, threads = threads,
                blueprint = blueprint, call_env = call_env, report = report,
                phase_steps = phase_steps)
@@ -307,7 +351,7 @@ new_fit <- function(design, response, control, seed, chains, threads, call,
 #' @return The list `core_finish()` returns.
 #' @noRd
 run_schedule <- function(control, design, response, seed, chains, threads,
-                         report, pooling_steps = 1L) {
+                         report, pooling_steps = 1L, test_design = NULL) {
   schedule <- control$general_params
   config <- config_json(control)
   thinning <- as.integer(schedule$thinning)
@@ -331,6 +375,11 @@ run_schedule <- function(control, design, response, seed, chains, threads,
   samplers <- lapply(seq_len(chains) - 1L, function(chain) {
     new_sampler_handle(config, design, response, seed, chain)
   })
+  if (!is.null(test_design)) {
+    for (i in seq_along(samplers)) {
+      core_sampler_predict_test(samplers[[i]], test_design, as.integer(i - 1L))
+    }
+  }
   completed <- 0L
   while (completed < schedule$burn_in) {
     run <- max(1L, min(schedule$burn_in - completed, gap(completed)))
@@ -348,7 +397,7 @@ run_schedule <- function(control, design, response, seed, chains, threads,
     tick(completed)
   }
   report(amount = 0, class = "sticky", message = "pooling the draws")
-  fit <- core_finish(samplers, threads)
+  fit <- if (is.null(test_design)) core_finish(samplers, threads) else core_finish_test(samplers)
   report(amount = pooling_steps)
   fit
 }

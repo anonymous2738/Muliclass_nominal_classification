@@ -16,6 +16,7 @@ thiessen(x, ...)
   seed = NULL,
   chains = 4,
   threads = getOption("mc.cores", 1L),
+  x_test = NULL,
   ...
 )
 
@@ -26,6 +27,7 @@ thiessen(x, ...)
   seed = NULL,
   chains = 4,
   threads = getOption("mc.cores", 1L),
+  x_test = NULL,
   ...
 )
 
@@ -36,6 +38,7 @@ thiessen(x, ...)
   seed = NULL,
   chains = 4,
   threads = getOption("mc.cores", 1L),
+  x_test = NULL,
   ...
 )
 }
@@ -73,6 +76,17 @@ interfaces do, so \code{options(mc.cores = 4)} is the one-line opt-in and
 a session that sets nothing runs on one thread, where a default fit
 is four chains long.}
 
+\item{x_test}{Optional test covariates for a memory-saving classification
+fit. For probit and categorical outcomes, supplying these accumulates
+posterior mean probabilities during sampling instead of saving posterior
+tessellations. \code{predict(fit)} then returns the test probabilities; new
+data, individual draws and convergence diagnostics are unavailable.
+Use the same input type as for \code{predict()} on an ordinary fit. \code{NULL}
+retains the ordinary fitted model and its full prediction capabilities.
+With multiple categorical chains, independent Monte Carlo streams are
+used for prediction, so estimates can differ slightly from an ordinary
+fit with the same seed.}
+
 \item{formula}{A two-sided formula. The left side names the response and
 the right side the covariates, \code{.} for every remaining column.}
 
@@ -87,7 +101,9 @@ the design, the response the in-sample fit is measured against (the
 numeric response, the factor codes, or under a censored family the
 observed values on the model's scale, the log times under the AFT
 family), the fitted values, the residuals against that response, the
-hardhat blueprint where one applies, and the call.
+hardhat blueprint where one applies, and the call. With \code{x_test}, a
+\code{"thiessen_test_fit"} containing only the mean test probabilities,
+schedule metadata and call, not posterior draws or diagnostics.
 }
 \description{
 AddiVortes is Bayesian regression on a sum of Voronoi tessellations

@@ -93,6 +93,9 @@ impl Tessellation {
 
     /// The nearest centre to `row` and its key; ties go to the lowest index.
     pub(crate) fn nearest(&self, row: &[f64], geometry: &Geometry) -> (usize, f64) {
+        if geometry.is_plain() && !self.dims.is_empty() {
+            return nearest_plain(self, row);
+        }
         let mut best = f64::INFINITY;
         let mut best_cell = 0;
         for k in 0..self.n_cells() {

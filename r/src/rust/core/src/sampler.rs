@@ -46,6 +46,19 @@ use crate::tessellation::Tessellation;
 #[cfg(feature = "experimental")]
 use crate::vector_ensemble::VectorEnsemble;
 
+#[derive(Debug, Clone)]
+struct TestPrediction {
+    x: Data,
+    sums: Vec<Vec<f64>>,
+    draws: usize,
+    #[cfg(feature = "experimental")]
+    classes: usize,
+    #[cfg(feature = "experimental")]
+    helmert: Vec<f64>,
+    #[cfg(feature = "experimental")]
+    rng: Rng,
+}
+
 /// The outcome model in force, one variant per shipped model; the
 /// variance ensemble is not a variant here because it composes with any
 /// outcome whose scale mode permits it.
@@ -251,6 +264,7 @@ pub struct Sampler {
     /// Calibrated scale of the prior sigma^2 ~ nu lambda / chi^2_nu.
     lambda: f64,
     kept: Posterior,
+    test_prediction: Option<TestPrediction>,
     /// The mean function at every training row summed over the kept
     /// draws, from the cached cell assignments at each `keep`; `None` once
     /// a kept draw had a soft tessellation, whose value is not a cell's.
@@ -1026,6 +1040,7 @@ impl Sampler {
             precision,
             lambda,
             kept: Posterior::empty(),
+            test_prediction: None,
             fit_sums: Some(FitSums {
                 scaled: vec![0.0; n],
                 response: vec![0.0; n],
@@ -1053,9 +1068,16 @@ impl Sampler {
             let n = self.x.n_rows();
             let width = categories - 1;
             let mut contrast_response = vec![0.0; n * width];
+            let mut mean = vec![0.0; categories];
+            let mut order = vec![0; categories];
             for i in 0..n {
                 let contrast = &vector.total()[i * width..(i + 1) * width];
-                let mean = crate::contrast::lift(&self.categorical_helmert, categories, contrast);
+                crate::contrast::lift_into(
+                    &self.categorical_helmert,
+                    categories,
+                    contrast,
+                    &mut mean,
+                );
                 let utilities =
                     &mut self.categorical_utilities[i * categories..(i + 1) * categories];
                 crate::categorical::update_utilities(
@@ -1063,10 +1085,14 @@ impl Sampler {
                     &mean,
                     self.y[i] as usize,
                     &mut self.rng,
+                    &mut order,
                 );
-                let projected =
-                    crate::contrast::project(&self.categorical_helmert, categories, utilities);
-                contrast_response[i * width..(i + 1) * width].copy_from_slice(&projected);
+                crate::contrast::project_into(
+                    &self.categorical_helmert,
+                    categories,
+                    utilities,
+                    &mut contrast_response[i * width..(i + 1) * width],
+                );
             }
             vector.sweep(&self.x, &contrast_response, &mut self.rng);
         } else {
@@ -1316,8 +1342,128 @@ impl Sampler {
         });
     }
 
+    /// Accumulate posterior mean classification probabilities at `x` without
+    /// retaining posterior tessellations. Must be called before keeping draws.
+    /// `stream` selects an independent prediction RNG, without changing the
+    /// sampler's own RNG; use a different stream for each chain.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for unsupported outcomes, invalid prediction data,
+    /// or if draws have already been kept.
+    pub fn predict_during_sampling(&mut self, x: &Data, stream: usize) -> Result<()> {
+        #[cfg(not(feature = "experimental"))]
+        let _ = stream;
+        if self.kept.n_draws() != 0 || self.test_prediction.is_some() {
+            return Err(crate::error::invalid(
+                "x_test",
+                "prediction must be configured before keeping draws",
+            ));
+        }
+        let classes = match &self.config.outcome {
+            OutcomeConfig::Probit(_) => 2,
+            #[cfg(feature = "experimental")]
+            OutcomeConfig::Categorical(params) => params.categories,
+            _ => {
+                return Err(crate::error::invalid(
+                    "x_test",
+                    "streaming predictions require a probit or categorical outcome",
+                ));
+            }
+        };
+        data::validate_predict(x, self.scaler.n_cols())?;
+        if x.n_rows() == 0 {
+            return Err(crate::error::invalid(
+                "x_test",
+                "must have at least one row",
+            ));
+        }
+        self.mean.geometry().check_codes(x)?;
+        self.test_prediction = Some(TestPrediction {
+            x: self.scaler.scale_x(x),
+            sums: vec![vec![0.0; classes]; x.n_rows()],
+            draws: 0,
+            #[cfg(feature = "experimental")]
+            classes,
+            #[cfg(feature = "experimental")]
+            helmert: crate::contrast::normalized_helmert(classes),
+            #[cfg(feature = "experimental")]
+            rng: rng::chain_rng(rng::chain_seed(0xCA7E_6019, stream)),
+        });
+        Ok(())
+    }
+
+    /// The sum of streamed probabilities and the number of draws used.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if prediction was not configured or no draws were kept.
+    pub fn streamed_probabilities(&self) -> Result<(&[Vec<f64>], usize)> {
+        let prediction = self.test_prediction.as_ref().ok_or_else(|| {
+            crate::error::invalid("x_test", "streaming prediction was not configured")
+        })?;
+        if prediction.draws == 0 {
+            return Err(crate::error::invalid("draws", "no draws were kept"));
+        }
+        Ok((&prediction.sums, prediction.draws))
+    }
+
+    /// Warnings produced while preparing the sampler.
+    pub fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
+
     /// Record the current state as a posterior draw.
     pub fn keep(&mut self) {
+        if let Some(mut prediction) = self.test_prediction.take() {
+            #[cfg(feature = "experimental")]
+            let geometry = self.mean.geometry();
+            #[cfg(feature = "experimental")]
+            if let Some(mean) = &self.categorical_mean {
+                let classes = prediction.classes;
+                let width = classes - 1;
+                let mut contrast_mean = vec![0.0; width];
+                let mut class_mean = vec![0.0; classes];
+                let mut probabilities = vec![0.0; classes];
+                for row in 0..prediction.x.n_rows() {
+                    contrast_mean.fill(0.0);
+                    for (tessellation, values) in mean.tessellations().iter().zip(mean.values()) {
+                        let cell = tessellation.nearest(prediction.x.row(row), geometry).0;
+                        for coordinate in 0..width {
+                            contrast_mean[coordinate] += values[cell * width + coordinate];
+                        }
+                    }
+                    if classes == 2 {
+                        let probability = maths::normal_cdf(contrast_mean[0]);
+                        probabilities[0] = 1.0 - probability;
+                        probabilities[1] = probability;
+                    } else {
+                        crate::contrast::lift_into(
+                            &prediction.helmert,
+                            classes,
+                            &contrast_mean,
+                            &mut class_mean,
+                        );
+                        crate::categorical::choice_probabilities_into(
+                            &class_mean,
+                            self.config.general_params.categorical_prediction_sims,
+                            &mut prediction.rng,
+                            &mut probabilities,
+                        );
+                    }
+                    for (sum, &probability) in prediction.sums[row].iter_mut().zip(&probabilities) {
+                        *sum += probability;
+                    }
+                }
+            } else {
+                self.accumulate_test_probit(&mut prediction);
+            }
+            #[cfg(not(feature = "experimental"))]
+            self.accumulate_test_probit(&mut prediction);
+            prediction.draws += 1;
+            self.test_prediction = Some(prediction);
+            return;
+        }
         let sigma_sq = (self.outcome.sigma2_mode().samples_global_sigma_sq()
             && self.variance.is_none())
         .then_some(self.sigma_sq);
@@ -1341,10 +1487,10 @@ impl Sampler {
         let df = None;
         let inclusion = self.inclusion_state().map(|(s, theta)| (s.to_vec(), theta));
         #[cfg(feature = "experimental")]
-        let mean_tessellations = self
-            .categorical_mean
-            .as_ref()
-            .map_or_else(|| self.mean.tessellations().to_vec(), |mean| mean.tessellations().to_vec());
+        let mean_tessellations = self.categorical_mean.as_ref().map_or_else(
+            || self.mean.tessellations().to_vec(),
+            |mean| mean.tessellations().to_vec(),
+        );
         #[cfg(not(feature = "experimental"))]
         let mean_tessellations = self.mean.tessellations().to_vec();
         self.kept.push(
@@ -1360,6 +1506,21 @@ impl Sampler {
                 .map(|mean| mean.values().to_vec()),
         );
         self.accumulate_fit();
+    }
+
+    fn accumulate_test_probit(&self, prediction: &mut TestPrediction) {
+        let geometry = self.mean.geometry();
+        for row in 0..prediction.x.n_rows() {
+            let f: f64 = self
+                .mean
+                .tessellations()
+                .iter()
+                .map(|t| t.value_at(prediction.x.row(row), geometry))
+                .sum();
+            let probability = maths::normal_cdf(self.scaler.unscale_y(f) + self.offset());
+            prediction.sums[row][0] += 1.0 - probability;
+            prediction.sums[row][1] += probability;
+        }
     }
 
     /// Add this draw's mean function at every training row to the fit

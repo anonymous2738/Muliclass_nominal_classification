@@ -280,6 +280,14 @@ says "Sampled values changed" with the reason.
 
 ### Changed
 
+- (experimental) Categorical sampling reuses proposal statistics and
+  scratch buffers, combines residual and cell-statistic updates in one
+  pass, and computes each cell's standard deviation once. Categorical
+  prediction reuses its temporary buffers and finds simulated winners
+  without storing utility vectors. Euclidean nearest-centre searches
+  avoid repeated metric checks. The model and random-update order are
+  unchanged.
+
 - A configuration naming an item the build gates behind `experimental` is
   reported by `Config::validate` as `Error::RequiresFeature` naming the
   item, in place of a serde unknown-variant or unknown-field error, so a

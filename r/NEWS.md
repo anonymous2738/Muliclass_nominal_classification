@@ -1,5 +1,11 @@
 # thiessen 0.0.0.9000
 
+* Experimental categorical fits reuse cell statistics and temporary buffers
+  and combine residual and cell-statistic updates in one pass. Categorical
+  prediction avoids repeated allocations and utility storage, and
+  Euclidean nearest-centre searches avoid repeated metric checks. The
+  model and random-update order are unchanged.
+
 * `thiessen()` fits the Gaussian, binary probit and heteroscedastic models
   to a numeric matrix, with `thiessen_control()` carrying the configuration
   in the shape the core stores it: an outcome family from

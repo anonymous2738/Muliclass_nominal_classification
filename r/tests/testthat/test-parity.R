@@ -23,7 +23,8 @@ full_control <- function() {
     mean_params = full_term(8),
     variance_params = full_term(4),
     general_params = general_params(
-      burn_in = 5, draws = 6, thinning = 2, prior_only = TRUE
+      burn_in = 5, draws = 6, thinning = 2, prior_only = TRUE,
+      categorical_prediction_sims = 48
     )
   )
 }

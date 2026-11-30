@@ -25,6 +25,7 @@ __pycache__/
 # R build and check output, wherever the command is run from
 *.Rcheck/
 /*.tar.gz
+/Classification_testing/multinomial_probit
 
 # Publisher PDFs; never tracked.
 /maths

@@ -11,7 +11,8 @@
 #'   `"draws"`, that quantity for every kept draw; `"latent"`, the mean
 #'   function f for every kept draw; `"variance"`, the variance of y given
 #'   f for every kept draw; `"probs"`, under the ordinal or nominal
-#'   categorical model, the posterior-mean probability of each category.
+#'   categorical model, the posterior-mean probability of each category;
+#'   `"prob_draws"`, categorical probabilities for each kept draw.
 #' @param interval `"none"`, the default; `"credible"` for the interval of
 #'   the posterior mean; `"prediction"` for the posterior predictive
 #'   interval. Only with `type = "mean"`.
@@ -28,7 +29,10 @@
 #'   length `nrow(newdata)`; with an interval, a matrix of that many rows
 #'   with columns `fit`, `lower` and `upper`. For `type = "probs"`, a
 #'   matrix of one row per row of `newdata` and one column per category,
-#'   named by the levels of the response. For the other types, a matrix
+#'   named by the levels of the response. `"prob_draws"` returns an array
+#'   indexed by draw, observation, and response level. These probabilities
+#'   use Monte Carlo integration for three or more categories, so individual
+#'   draws include numerical integration noise. For the other types, a matrix
 #'   of one row per kept draw and one column per row of `newdata`.
 #'
 #' @examples
@@ -46,7 +50,7 @@
 #' @export
 predict.thiessen <- function(object, newdata = NULL,
                              type = c("mean", "draws", "latent", "variance",
-                                      "probs"),
+                                      "probs", "prob_draws"),
                              interval = c("none", "credible", "prediction"),
                              level = 0.95, threads = NULL, ...) {
   type <- match.arg(type)
@@ -61,14 +65,24 @@ predict.thiessen <- function(object, newdata = NULL,
     thiessen_abort("An interval is available for `type = \"mean\"` only.")
   }
   if (identical(attr(object$control$outcome, "kind"), "categorical") &&
-      type != "probs") {
+      !type %in% c("probs", "prob_draws")) {
     thiessen_abort(
-      "Nominal categorical fits require `type = \"probs\"`; use `max.col()` to obtain class labels."
+      "Nominal categorical fits require `type = \"probs\"` or `type = \"prob_draws\"`."
     )
   }
   check_probability(level)
   state <- fit_state(object)
   core_state_set_threads(state, threads)
+  if (type == "prob_draws") {
+    if (!identical(attr(object$control$outcome, "kind"), "categorical")) {
+      thiessen_abort("`type = \"prob_draws\"` requires a nominal categorical fit.")
+    }
+    values <- core_call(core_predict_prob_draws(state, design))
+    out <- aperm(array(values, dim = c(nrow(design), object$n_draws,
+                                      ncol(values))), c(2L, 1L, 3L))
+    dimnames(out)[[3L]] <- object$response$levels
+    return(out)
+  }
   if (type == "probs") {
     probs <- core_call(core_predict_probs(state, design))
     colnames(probs) <- object$response$levels
@@ -83,6 +97,29 @@ predict.thiessen <- function(object, newdata = NULL,
   out <- core_call(core_predict_interval(state, design, interval, level))
   colnames(out) <- c("fit", "lower", "upper")
   out
+}
+
+#' Predictions retained by a memory-saving classification fit
+#'
+#' @param object A fit made with `thiessen(..., x_test = ...)`.
+#' @param newdata Must be `NULL`: predictions are available only for the
+#'   test data supplied at fitting.
+#' @param type `"mean"` for probit, or `"probs"` for categorical fits.
+#'   `NULL` selects the appropriate type.
+#' @param ... No additional arguments.
+#' @return A vector of positive-class probabilities for probit, or a matrix
+#'   of class probabilities for categorical outcomes.
+#' @export
+predict.thiessen_test_fit <- function(object, newdata = NULL, type = NULL, ...) {
+  rlang::check_dots_empty()
+  if (!is.null(newdata)) {
+    thiessen_abort("This fit retains predictions only for the `x_test` supplied at fitting.")
+  }
+  expected <- if (object$outcome == "probit") "mean" else "probs"
+  if (!is.null(type) && !identical(type, expected)) {
+    thiessen_abort(paste0("This fit only supports prediction type `", expected, "`."))
+  }
+  if (object$outcome == "probit") object$probabilities[, 2L] else object$probabilities
 }
 
 #' Residual standard deviation of a fitted model

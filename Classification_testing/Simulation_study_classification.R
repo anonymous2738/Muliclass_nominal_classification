@@ -22,24 +22,42 @@ if (!thiessen::core_experimental()) {
   )
 }
 
-setting <- function(name, default) {
+setting <- function(name, default, min = 1L) {
   value <- Sys.getenv(name, unset = as.character(default))
-  value <- suppressWarnings(as.integer(value))
-  if (is.na(value) || value < 1L) {
-    stop(name, " must be a positive integer.", call. = FALSE)
+  number <- suppressWarnings(as.integer(value))
+  if (!grepl("^[0-9]+$", value) || is.na(number) || number < min) {
+    stop(name, " must be an integer of at least ", min, ".", call. = FALSE)
   }
-  value
+  number
 }
 
 n_train <- setting("SIM_N_TRAIN", 500L)
 n_test <- setting("SIM_N_TEST", 1000L)
-n_predictors <- setting("SIM_N_PREDICTORS", 20L)
+n_predictors <- setting("SIM_N_PREDICTORS", 10L)
+thiessen_chains <- setting("SIM_THIESSEN_CHAINS", 1L)
+thiessen_tessellations <- setting("SIM_THIESSEN_TESSELLATIONS", 50L)
+bart_trees <- setting("SIM_BART_TREES", 50L)
+# Burn-in sweeps and retained draws per Thiessen chain and per BART classifier.
+thiessen_burn_in <- setting("SIM_THIESSEN_BURN_IN", 10000L, min = 0L)
+thiessen_draws <- setting("SIM_THIESSEN_DRAWS", 5000L)
+bart_burn_in <- setting("SIM_BART_BURN_IN", 10000L, min = 0L)
+bart_draws <- setting("SIM_BART_DRAWS", 5000L)
+if (bart_draws > .Machine$integer.max - bart_burn_in) {
+  stop("SIM_BART_BURN_IN and SIM_BART_DRAWS require too many sweeps.", call. = FALSE)
+}
 if (n_predictors < 5L) {
   stop("SIM_N_PREDICTORS must be at least 5 for Friedman-1.", call. = FALSE)
 }
 
-class_levels <- c("high", "middle", "low")
+class_levels <- paste0("class_", seq_len(8L))
 n_classes <- length(class_levels)
+
+# Utility errors correlate within and between two groups of four classes.
+class_groups <- rep(seq_len(2L), each = 4L)
+error_covariance <- ifelse(outer(class_groups, class_groups, "=="), 0.75, -0.25)
+diag(error_covariance) <- 1
+dimnames(error_covariance) <- list(class_levels, class_levels)
+error_cholesky <- chol(error_covariance)
 
 friedman_signal <- function(x) {
   10 * sin(pi * x[, 1L] * x[, 2L]) +
@@ -62,8 +80,10 @@ generate_data <- function(seed) {
   )
   colnames(x) <- paste0("x", seq_len(n_predictors))
   signal <- 1.5 * (friedman_signal(x) - signal_center) / signal_scale
-  utility_means <- cbind(signal, 0, -signal)
-  utilities <- utility_means + matrix(rnorm(length(signal) * n_classes), ncol = n_classes)
+  utility_means <- outer(signal, seq(1, -1, length.out = n_classes))
+  errors <- matrix(rnorm(length(signal) * n_classes), ncol = n_classes) %*%
+    error_cholesky
+  utilities <- utility_means + errors
   response <- factor(
     max.col(utilities, ties.method = "first"),
     levels = seq_len(n_classes),
@@ -104,13 +124,23 @@ score_probabilities <- function(probabilities, truth, method) {
 fit_thiessen <- function(data, seed) {
   set.seed(seed)
   control <- thiessen::thiessen_control(
-    outcome = thiessen::categorical_outcome(categories = n_classes)
+    outcome = thiessen::categorical_outcome(categories = n_classes),
+    tessellations = thiessen_tessellations,
+    general_params = thiessen::general_params(
+      burn_in = thiessen_burn_in,
+      draws = thiessen_draws
+    )
   )
-  fit <- thiessen::thiessen(
-    x = data$x_train,
-    y = data$y_train,
-    control = control,
-    seed = seed
+  fit <- progressr::with_progress(
+    thiessen::thiessen(
+      x = data$x_train,
+      y = data$y_train,
+      control = control,
+      seed = seed,
+      chains = thiessen_chains
+    ),
+    handlers = progressr::handler_txtprogressbar(enable = TRUE, clear = FALSE),
+    enable = TRUE
   )
   probabilities <- predict(fit, newdata = data$x_test, type = "probs")
   probabilities[, class_levels, drop = FALSE]
@@ -121,7 +151,11 @@ fit_bart <- function(data, seed) {
   fit <- BART::mbart(
     x.train = data$x_train,
     y.train = as.integer(data$y_train),
-    x.test = data$x_test
+    x.test = data$x_test,
+    ntree = bart_trees,
+    nskip = bart_burn_in,
+    ndpost = bart_draws,
+    keepevery = 1L
   )
   matrix(
     fit$prob.test.mean,
@@ -157,12 +191,15 @@ prevalence <- as.list(as.numeric(prop.table(table(
 names(prevalence) <- paste0("test_prop_", class_levels)
 
 result_rows <- lapply(names(methods), function(method_name) {
-  probabilities <- methods[[method_name]](data, 20001L)
+  elapsed <- system.time({
+    probabilities <- methods[[method_name]](data, 20001L)
+  })[["elapsed"]]
   scores <- score_probabilities(probabilities, data$y_test, method_name)
   as.data.frame(c(
     list(
-      scenario = "friedman_multinomial",
+      scenario = "friedman_correlated_utilities",
       method = method_name,
+      fit_predict_seconds = elapsed,
       accuracy = unname(scores["accuracy"]),
       balanced_accuracy = unname(scores["balanced_accuracy"])
     ),

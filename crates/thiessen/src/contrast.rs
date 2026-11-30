@@ -24,28 +24,43 @@ pub(crate) fn normalized_helmert(k: usize) -> Vec<f64> {
     h
 }
 
-/// Project a class-space utility vector into contrast coordinates.
+/// Project a class-space utility vector into preallocated contrast coordinates.
 #[cfg(feature = "experimental")]
-pub(crate) fn project(h: &[f64], k: usize, utilities: &[f64]) -> Vec<f64> {
+pub(crate) fn project_into(h: &[f64], k: usize, utilities: &[f64], out: &mut [f64]) {
     assert_eq!(utilities.len(), k);
     let q = k - 1;
-    (0..q)
-        .map(|column| (0..k).map(|row| h[row * q + column] * utilities[row]).sum())
-        .collect()
+    assert_eq!(out.len(), q);
+    for (column, value) in out.iter_mut().enumerate() {
+        *value = (0..k).map(|row| h[row * q + column] * utilities[row]).sum();
+    }
+}
+
+#[cfg(all(test, feature = "experimental"))]
+pub(crate) fn project(h: &[f64], k: usize, utilities: &[f64]) -> Vec<f64> {
+    let mut out = vec![0.0; k - 1];
+    project_into(h, k, utilities, &mut out);
+    out
+}
+
+/// Lift contrast coordinates into a preallocated class-space vector.
+#[cfg(feature = "experimental")]
+pub(crate) fn lift_into(h: &[f64], k: usize, contrast: &[f64], out: &mut [f64]) {
+    assert_eq!(contrast.len(), k - 1);
+    assert_eq!(out.len(), k);
+    let q = k - 1;
+    for (row, value) in out.iter_mut().enumerate() {
+        *value = (0..q)
+            .map(|column| h[row * q + column] * contrast[column])
+            .sum();
+    }
 }
 
 /// Lift contrast coordinates into the sum-to-zero class-space subspace.
-#[cfg(feature = "experimental")]
+#[cfg(all(test, feature = "experimental"))]
 pub(crate) fn lift(h: &[f64], k: usize, contrast: &[f64]) -> Vec<f64> {
-    assert_eq!(contrast.len(), k - 1);
-    let q = k - 1;
-    (0..k)
-        .map(|row| {
-            (0..q)
-                .map(|column| h[row * q + column] * contrast[column])
-                .sum()
-        })
-        .collect()
+    let mut out = vec![0.0; k];
+    lift_into(h, k, contrast, &mut out);
+    out
 }
 
 #[cfg(all(test, feature = "experimental"))]

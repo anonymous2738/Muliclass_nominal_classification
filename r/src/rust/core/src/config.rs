@@ -986,6 +986,9 @@ pub struct GeneralParams {
     /// prior a fit on the same data would use, and the empty-cell
     /// rejection stays. Default false.
     pub prior_only: bool,
+    /// Utility draws per posterior draw when estimating probabilities for
+    /// categorical outcomes with more than two classes. Default 32.
+    pub categorical_prediction_sims: usize,
 }
 
 impl Default for GeneralParams {
@@ -995,6 +998,7 @@ impl Default for GeneralParams {
             draws: 1000,
             thinning: 1,
             prior_only: false,
+            categorical_prediction_sims: 32,
         }
     }
 }
@@ -1636,6 +1640,9 @@ impl Config {
         if self.general_params.thinning < 1 {
             return Err(invalid("thinning", "must be at least 1"));
         }
+        if self.general_params.categorical_prediction_sims < 1 {
+            return Err(invalid("categorical_prediction_sims", "must be at least 1"));
+        }
         Ok(())
     }
 }
@@ -1841,6 +1848,7 @@ mod tests {
     fn defaults_validate_and_resolve() {
         let config = Config::default();
         assert!(config.validate().is_ok());
+        assert_eq!(config.general_params.categorical_prediction_sims, 32);
         assert_eq!(config.mean_tessellations(), 200);
         assert_eq!(config.variance_tessellations(), 0);
         assert_eq!(config.model_name(), "gaussian");
@@ -1865,6 +1873,14 @@ mod tests {
         );
         rejects(Config::new().with_draws(0), "draws");
         rejects(Config::new().with_thinning(0), "thinning");
+        let mut no_categorical_prediction_sims = Config::new();
+        no_categorical_prediction_sims
+            .general_params
+            .categorical_prediction_sims = 0;
+        rejects(
+            no_categorical_prediction_sims,
+            "categorical_prediction_sims",
+        );
     }
 
     #[test]

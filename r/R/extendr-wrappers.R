@@ -76,6 +76,14 @@ core_log_lik_interval_censored <- function(state, x, lower, upper) {
 
 core_predict_probs <- function(state, x) .Call(wrap__core_predict_probs, state, x)
 
+core_predict_prob_draws <- function(state, x) .Call(wrap__core_predict_prob_draws, state, x)
+
+core_sampler_predict_test <- function(sampler, x, stream) {
+  .Call(wrap__core_sampler_predict_test, sampler, x, stream)
+}
+
+core_finish_test <- function(samplers) .Call(wrap__core_finish_test, samplers)
+
 core_posterior_draws <- function(state) .Call(wrap__core_posterior_draws, state)
 
 core_log_lik <- function(state, x, y) {

@@ -1566,6 +1566,50 @@ impl Fitted {
         x: &Data,
         categories: usize,
     ) -> Result<Vec<Vec<f64>>> {
+        let mut out = vec![vec![0.0; categories]; x.n_rows()];
+        self.for_each_categorical_probability(x, categories, |_, row, probabilities| {
+            for (slot, &probability) in out[row].iter_mut().zip(probabilities) {
+                *slot += probability;
+            }
+        })?;
+        let scale = 1.0 / self.posterior.n_draws() as f64;
+        for row in &mut out {
+            for probability in row {
+                *probability *= scale;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Categorical probability draws, indexed by draw, row, then category.
+    ///
+    /// # Errors
+    /// Returns an error for non-categorical outcomes or invalid prediction data.
+    #[cfg_attr(not(feature = "experimental"), allow(unused_variables))]
+    pub fn predict_categorical_probability_draws(&self, x: &Data) -> Result<Vec<Vec<Vec<f64>>>> {
+        #[cfg(not(feature = "experimental"))]
+        return Err(crate::config::Gated::ORDINAL.requires_feature());
+        #[cfg(feature = "experimental")]
+        {
+            let Outcome::Categorical(params) = &self.config.outcome else {
+                return Err(self.not_applicable("predict_categorical_probability_draws"));
+            };
+            let mut out =
+                vec![vec![vec![0.0; params.categories]; x.n_rows()]; self.posterior.n_draws()];
+            self.for_each_categorical_probability(x, params.categories, |draw, row, probs| {
+                out[draw][row].copy_from_slice(probs);
+            })?;
+            Ok(out)
+        }
+    }
+
+    #[cfg(feature = "experimental")]
+    fn for_each_categorical_probability(
+        &self,
+        x: &Data,
+        categories: usize,
+        mut collect: impl FnMut(usize, usize, &[f64]),
+    ) -> Result<()> {
         data::validate_predict(x, self.scaler.n_cols())?;
         let geometry = self.geometry()?;
         geometry.check_codes(x)?;
@@ -1578,36 +1622,42 @@ impl Fitted {
                 reason: "categorical cell values are missing from the posterior".into(),
             });
         }
-        let mut out = vec![vec![0.0; categories]; x.n_rows()];
         let mut random = rng::chain_rng(0xCA7E_6019);
-        for (structures, draw_values) in self.posterior.tessellations().iter().zip(values) {
+        let mut mean = vec![0.0; width];
+        let mut class_mean = vec![0.0; categories];
+        let mut probabilities = vec![0.0; categories];
+        for (draw, (structures, draw_values)) in self
+            .posterior
+            .tessellations()
+            .iter()
+            .zip(values)
+            .enumerate()
+        {
             for row in 0..x.n_rows() {
-                let mut mean = vec![0.0; width];
+                mean.fill(0.0);
                 for (tessellation, cell_values) in structures.iter().zip(draw_values) {
                     let cell = tessellation.nearest(x_scaled.row(row), &geometry).0;
                     for coordinate in 0..width {
                         mean[coordinate] += cell_values[cell * width + coordinate];
                     }
                 }
-                let class_mean = contrast::lift(&helmert, categories, &mean);
-                let probabilities = if categories == 2 {
+                if categories == 2 {
                     let p = maths::normal_cdf(mean[0]);
-                    vec![1.0 - p, p]
+                    probabilities[0] = 1.0 - p;
+                    probabilities[1] = p;
                 } else {
-                    categorical::choice_probabilities(&class_mean, 32, &mut random)
-                };
-                for (slot, probability) in out[row].iter_mut().zip(probabilities) {
-                    *slot += probability;
+                    contrast::lift_into(&helmert, categories, &mean, &mut class_mean);
+                    categorical::choice_probabilities_into(
+                        &class_mean,
+                        self.config.general_params.categorical_prediction_sims,
+                        &mut random,
+                        &mut probabilities,
+                    );
                 }
+                collect(draw, row, &probabilities);
             }
         }
-        let scale = 1.0 / self.posterior.n_draws() as f64;
-        for row in &mut out {
-            for probability in row {
-                *probability *= scale;
-            }
-        }
-        Ok(out)
+        Ok(())
     }
 
     /// The interior cutpoints of each kept draw under the ordinal model,

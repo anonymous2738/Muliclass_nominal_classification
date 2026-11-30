@@ -1,0 +1,140 @@
+### Classification datasets
+# Each entry has a numeric predictor matrix X and numeric class codes Y (1 to K).
+# Install mlbench before running: install.packages("mlbench").
+# Wine and Yeast are downloaded from the UCI Machine Learning Repository.
+if (!requireNamespace("mlbench", quietly = TRUE)) {
+  stop("Install the mlbench package to load the classification benchmarks.", call. = FALSE)
+}
+if (!exists("benchmark_datasets", inherits = FALSE)) {
+  benchmark_datasets <- list()
+}
+if (!is.list(benchmark_datasets)) {
+  stop("benchmark_datasets must be a list.", call. = FALSE)
+}
+source("Classification_testing/benchmark_download.R", local = TRUE)
+
+benchmark_datasets <- list()
+
+# Load additional nominal datasets (run from the repository root).
+source("Classification_testing/Additional_benchmark_datasets.R", local = TRUE)
+
+# 1. Iris (datasets) - 150 observations, 4 predictors, 3 classes
+# https://archive.ics.uci.edu/dataset/53/iris
+benchmark_datasets$Iris <- local({
+  data(iris, package = "datasets", envir = environment())
+  list(
+    X = model.matrix(Species ~ . - 1, data = iris),
+    Y = as.numeric(droplevels(iris$Species))
+  )
+})
+
+# 2. Wine (UCI) - 178 observations, 13 predictors, 3 classes
+# https://archive.ics.uci.edu/dataset/109/wine
+benchmark_datasets$Wine <- local({
+  wine <- read_benchmark_remote(
+    "https://archive.ics.uci.edu/ml/machine-learning-databases/wine/wine.data",
+    read.csv,
+    header = FALSE
+  )
+  list(
+    X = as.matrix(wine[, -1, drop = FALSE]),
+    Y = as.numeric(factor(wine[[1]]))
+  )
+})
+
+# 3. Sonar (mlbench) - 208 observations, 60 predictors, 2 classes
+# https://doi.org/10.24432/C5T01Q
+benchmark_datasets$Sonar <- local({
+  data(Sonar, package = "mlbench", envir = environment())
+  Sonar <- droplevels(na.omit(Sonar))
+  list(
+    X = model.matrix(Class ~ . - 1, data = Sonar),
+    Y = as.numeric(Sonar$Class)
+  )
+})
+
+# 4. Glass identification (mlbench) - 214 observations, 9 predictors, 6 classes
+# https://archive.ics.uci.edu/dataset/42/glass+identification
+benchmark_datasets$Glass <- local({
+  data(Glass, package = "mlbench", envir = environment())
+  Glass <- droplevels(na.omit(Glass))
+  list(
+    X = model.matrix(Type ~ . - 1, data = Glass),
+    Y = as.numeric(Glass$Type)
+  )
+})
+
+# 5. Ionosphere (mlbench) - 351 observations, 2 classes
+# V2 is constant and is removed.
+# https://archive.ics.uci.edu/dataset/52/ionosphere
+benchmark_datasets$Ionosphere <- local({
+  data(Ionosphere, package = "mlbench", envir = environment())
+  Ionosphere <- droplevels(na.omit(Ionosphere))
+  Ionosphere$V2 <- NULL
+  list(
+    X = model.matrix(Class ~ . - 1, data = Ionosphere),
+    Y = as.numeric(Ionosphere$Class)
+  )
+})
+
+# 6. Wisconsin breast cancer (mlbench) - 683 complete cases, 9 predictors, 2 classes
+# The original has 699 observations; the identifier is not a predictor.
+# https://archive.ics.uci.edu/dataset/15/breast+cancer+wisconsin+original
+benchmark_datasets$BreastCancer <- local({
+  data(BreastCancer, package = "mlbench", envir = environment())
+  BreastCancer <- droplevels(na.omit(BreastCancer))
+  predictors <- BreastCancer[, !names(BreastCancer) %in% c("Id", "Class")]
+  X <- do.call(cbind, lapply(predictors, function(x) as.numeric(as.character(x))))
+  list(X = X, Y = as.numeric(BreastCancer$Class))
+})
+
+# 7. Vehicle silhouettes (mlbench) - 846 observations, 18 predictors, 4 classes
+# https://archive.ics.uci.edu/dataset/149/statlog+vehicle+silhouettes
+benchmark_datasets$Vehicle <- local({
+  data(Vehicle, package = "mlbench", envir = environment())
+  Vehicle <- droplevels(na.omit(Vehicle))
+  list(
+    X = model.matrix(Class ~ . - 1, data = Vehicle),
+    Y = as.numeric(Vehicle$Class)
+  )
+})
+
+# 8. Vowel recognition (mlbench) - 990 observations, 9 predictors, 11 classes
+# Exclude V1 (speaker identifier); speaker-independent evaluation needs grouped splits.
+# https://doi.org/10.24432/C58P4S
+benchmark_datasets$Vowel <- local({
+  data(Vowel, package = "mlbench", envir = environment())
+  Vowel <- droplevels(na.omit(Vowel))
+  Vowel$V1 <- NULL
+  list(
+    X = model.matrix(Class ~ . - 1, data = Vowel),
+    Y = as.numeric(Vowel$Class)
+  )
+})
+
+# 9. Soybean disease (mlbench) - 562 complete cases, 15 classes
+# Complete-case removal leaves 15 of the original 19 classes.
+# https://archive.ics.uci.edu/dataset/91/soybean+large
+benchmark_datasets$Soybean <- local({
+  data(Soybean, package = "mlbench", envir = environment())
+  Soybean <- droplevels(na.omit(Soybean))
+  list(
+    X = model.matrix(Class ~ . - 1, data = Soybean),
+    Y = as.numeric(Soybean$Class)
+  )
+})
+
+# 10. Yeast protein localization (UCI) - 1484 observations, 8 predictors, 10 classes
+# The first column is a sequence identifier; the rarest class has only 5 cases.
+# https://archive.ics.uci.edu/dataset/110/yeast
+benchmark_datasets$Yeast <- local({
+  yeast <- read_benchmark_remote(
+    "https://archive.ics.uci.edu/ml/machine-learning-databases/yeast/yeast.data",
+    read.table,
+    header = FALSE
+  )
+  list(
+    X = as.matrix(yeast[, 2:9, drop = FALSE]),
+    Y = as.numeric(factor(yeast[[10]]))
+  )
+})

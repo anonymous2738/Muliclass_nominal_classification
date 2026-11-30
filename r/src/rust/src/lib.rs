@@ -249,6 +249,17 @@ fn core_predict_probs(state: ExternalPtr<FittedHandle>, x: RMatrix<f64>) -> Resu
     Ok(draw_matrix(&rows))
 }
 
+/// Categorical probabilities in draw-major, observation-minor order.
+#[extendr]
+fn core_predict_prob_draws(state: ExternalPtr<FittedHandle>, x: RMatrix<f64>) -> Result<RMatrix<f64>> {
+    let draws = state
+        .inner
+        .predict_categorical_probability_draws(&design(&x)?)
+        .map_err(core_error)?;
+    let rows: Vec<Vec<f64>> = draws.into_iter().flatten().collect();
+    Ok(draw_matrix(&rows))
+}
+
 /// The posterior mean beside a central interval, `n_rows` by 3 (fit,
 /// lower, upper), from one traversal of the draws.
 #[extendr]
@@ -521,6 +532,59 @@ fn core_sampler_noise_variances(sampler: ExternalPtr<SamplerHandle>) -> Result<V
     Ok(sampler.live()?.noise_variances())
 }
 
+/// Configure a sampler to accumulate test probabilities instead of draws.
+#[extendr]
+fn core_sampler_predict_test(
+    sampler: ExternalPtr<SamplerHandle>,
+    x: RMatrix<f64>,
+    stream: i32,
+) -> Result<()> {
+    sampler
+        .live_mut()?
+        .predict_during_sampling(&design(&x)?, stream.max(0) as usize)
+        .map_err(core_error)
+}
+
+/// Pool test-probability sums from the chains without saving their states.
+#[extendr]
+fn core_finish_test(samplers: List) -> Result<List> {
+    let handles = samplers
+        .values()
+        .map(ExternalPtr::<SamplerHandle>::try_from)
+        .collect::<Result<Vec<_>>>()?;
+    let first = handles
+        .first()
+        .ok_or_else(|| Error::Other("a fit needs at least one chain".to_string()))?;
+    let first_live = first.live()?;
+    let (first_sums, _) = first_live.streamed_probabilities().map_err(core_error)?;
+    let mut sums = vec![vec![0.0; first_sums[0].len()]; first_sums.len()];
+    let warnings: Vec<String> = first_live
+        .warnings()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    drop(first_live);
+    let mut total_draws = 0usize;
+    for handle in &handles {
+        let live = handle.live()?;
+        let (chain_sums, draws) = live.streamed_probabilities().map_err(core_error)?;
+        for (total, chain) in sums.iter_mut().zip(chain_sums) {
+            for (value, contribution) in total.iter_mut().zip(chain) {
+                *value += contribution;
+            }
+        }
+        total_draws += draws;
+    }
+    let means = RMatrix::new_matrix(sums.len(), sums[0].len(), |row, col| {
+        sums[row][col] / total_draws as f64
+    });
+    Ok(list!(
+        probabilities = means,
+        warnings = warnings,
+        n_draws = total_draws as i32
+    ))
+}
+
 /// The fitted model from the kept draws of every sampler, their chains
 /// pooled, predicting on `threads` threads, with the response the
 /// in-sample fit is measured against. Consumes the samplers.
@@ -580,6 +644,7 @@ extendr_module! {
     fn core_log_lik_survival;
     fn core_log_lik_interval_censored;
     fn core_predict_probs;
+    fn core_predict_prob_draws;
     fn core_posterior_draws;
     fn core_diagnostics;
     fn core_sampler_new;
@@ -594,5 +659,7 @@ extendr_module! {
     fn core_sampler_set_interval_censored_response;
     fn core_sampler_fitted_values;
     fn core_sampler_noise_variances;
+    fn core_sampler_predict_test;
+    fn core_finish_test;
     fn core_finish;
 }

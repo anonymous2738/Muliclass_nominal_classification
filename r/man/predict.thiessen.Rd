@@ -7,7 +7,7 @@
 \method{predict}{thiessen}(
   object,
   newdata = NULL,
-  type = c("mean", "draws", "latent", "variance", "probs"),
+  type = c("mean", "draws", "latent", "variance", "probs", "prob_draws"),
   interval = c("none", "credible", "prediction"),
   level = 0.95,
   threads = NULL,
@@ -27,8 +27,9 @@ columns. \code{NULL}, the default, predicts at the training rows.}
 the ordinal model, f(x) on the log-time scale under the AFT model);
 \code{"draws"}, that quantity for every kept draw; \code{"latent"}, the mean
 function f for every kept draw; \code{"variance"}, the variance of y given
-f for every kept draw; \code{"probs"}, under the ordinal model only, the
-posterior-mean probability of each category, the \code{MASS::polr} name.}
+f for every kept draw; \code{"probs"}, under the ordinal or nominal
+categorical model, the posterior-mean probability of each category;
+\code{"prob_draws"}, categorical probabilities for each kept draw.}
 
 \item{interval}{\code{"none"}, the default; \code{"credible"} for the interval of
 the posterior mean; \code{"prediction"} for the posterior predictive
@@ -46,7 +47,10 @@ For \code{type = "mean"} and \code{interval = "none"}, a numeric vector of
 length \code{nrow(newdata)}; with an interval, a matrix of that many rows
 with columns \code{fit}, \code{lower} and \code{upper}. For \code{type = "probs"}, a
 matrix of one row per row of \code{newdata} and one column per category,
-named by the levels of the response. For the other types, a matrix
+named by the levels of the response. \code{"prob_draws"} returns an array
+indexed by draw, observation, and response level. These probabilities
+use Monte Carlo integration for three or more categories, so individual
+draws include numerical integration noise. For the other types, a matrix
 of one row per kept draw and one column per row of \code{newdata}.
 }
 \description{

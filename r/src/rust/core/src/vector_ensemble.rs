@@ -17,6 +17,48 @@ pub(crate) struct VectorEnsemble {
     sigma_mu_sq: f64,
 }
 
+#[derive(Default)]
+struct CellStats {
+    counts: Vec<usize>,
+    sums: Vec<f64>,
+}
+
+impl CellStats {
+    fn reset(&mut self, b: usize, width: usize) {
+        self.counts.resize(b, 0);
+        self.counts.fill(0);
+        self.sums.resize(b * width, 0.0);
+        self.sums.fill(0.0);
+    }
+
+    fn accumulate(&mut self, cells: &[usize], residuals: &[f64], b: usize, width: usize) {
+        self.reset(b, width);
+        for (i, &cell) in cells.iter().enumerate() {
+            self.counts[cell] += 1;
+            for coordinate in 0..width {
+                self.sums[cell * width + coordinate] += residuals[i * width + coordinate];
+            }
+        }
+    }
+
+    fn log_marginal(&self, width: usize, sigma_mu_sq: f64) -> f64 {
+        self.counts
+            .iter()
+            .enumerate()
+            .map(|(cell, &count)| {
+                let denominator = 1.0 + count as f64 * sigma_mu_sq;
+                let fit: f64 = (0..width)
+                    .map(|coordinate| {
+                        let sum = self.sums[cell * width + coordinate];
+                        sigma_mu_sq * sum * sum / denominator
+                    })
+                    .sum();
+                -(width as f64) * 0.5 * maths::ln(denominator) + 0.5 * fit
+            })
+            .sum()
+    }
+}
+
 impl VectorEnsemble {
     pub(crate) fn from_tessellations(
         prior: Prior,
@@ -60,27 +102,30 @@ impl VectorEnsemble {
     pub(crate) fn sweep(&mut self, x: &Data, response: &[f64], rng: &mut Rng) {
         let n = x.n_rows();
         assert_eq!(response.len(), n * self.width);
+        let mut residuals = vec![0.0; n * self.width];
+        let mut proposal_tessellation = Tessellation::empty();
+        let mut proposal_assignment = Assignment::default();
+        let mut keys = Vec::new();
+        let mut current_stats = CellStats::default();
+        let mut proposed_stats = CellStats::default();
         for j in 0..self.tessellations.len() {
             let current = &self.tessellations[j];
             let cells = &self.assignments[j].cells;
             let b = self.tessellations[j].n_cells();
+            current_stats.reset(b, self.width);
             for i in 0..n {
                 let cell = cells[i];
+                current_stats.counts[cell] += 1;
                 for coordinate in 0..self.width {
-                    self.total[i * self.width + coordinate] -=
-                        self.values[j][cell * self.width + coordinate];
-                }
-            }
-            let mut residuals = vec![0.0; n * self.width];
-            for i in 0..n {
-                for coordinate in 0..self.width {
-                    residuals[i * self.width + coordinate] =
-                        response[i * self.width + coordinate]
-                            - self.total[i * self.width + coordinate];
+                    let row_index = i * self.width + coordinate;
+                    let cell_index = cell * self.width + coordinate;
+                    self.total[row_index] -= self.values[j][cell_index];
+                    let residual = response[row_index] - self.total[row_index];
+                    residuals[row_index] = residual;
+                    current_stats.sums[cell_index] += residual;
                 }
             }
             let selected = moves::select(current, &self.prior, rng);
-            let mut proposal_tessellation = Tessellation::empty();
             let proposal = moves::propose(
                 selected,
                 current,
@@ -88,8 +133,6 @@ impl VectorEnsemble {
                 rng,
                 &mut proposal_tessellation,
             );
-            let mut proposal_assignment = Assignment::default();
-            let mut keys = Vec::new();
             self.assignments[j].updated_into(
                 x,
                 &proposal_tessellation,
@@ -98,12 +141,14 @@ impl VectorEnsemble {
                 &mut keys,
                 &mut proposal_assignment,
             );
-            let current_log = self.log_marginal(&self.assignments[j].cells, &residuals, b);
-            let proposed_log = self.log_marginal(
+            proposed_stats.accumulate(
                 &proposal_assignment.cells,
                 &residuals,
                 proposal_tessellation.n_cells(),
+                self.width,
             );
+            let current_log = current_stats.log_marginal(self.width, self.sigma_mu_sq);
+            let proposed_log = proposed_stats.log_marginal(self.width, self.sigma_mu_sq);
             let log_alpha = proposed_log - current_log
                 + proposal.log_structure_ratio
                 + moves::log_selection_ratio(
@@ -112,31 +157,24 @@ impl VectorEnsemble {
                     &proposal_tessellation,
                     &self.prior,
                 );
-            if maths::ln(rng::uniform(rng)) < log_alpha {
-                self.tessellations[j] = proposal_tessellation;
-                self.assignments[j] = proposal_assignment;
-            }
-            let cells = &self.assignments[j].cells;
-            let b = self.tessellations[j].n_cells();
-            let mut sums = vec![0.0; b * self.width];
-            let mut counts = vec![0usize; b];
-            for i in 0..n {
-                let cell = cells[i];
-                counts[cell] += 1;
-                for coordinate in 0..self.width {
-                    sums[cell * self.width + coordinate] +=
-                        residuals[i * self.width + coordinate];
-                }
-            }
+            let stats = if maths::ln(rng::uniform(rng)) < log_alpha {
+                std::mem::swap(&mut self.tessellations[j], &mut proposal_tessellation);
+                std::mem::swap(&mut self.assignments[j], &mut proposal_assignment);
+                &proposed_stats
+            } else {
+                &current_stats
+            };
+            let b = stats.counts.len();
             self.values[j].resize(b * self.width, 0.0);
             for cell in 0..b {
-                let denominator = 1.0 + counts[cell] as f64 * self.sigma_mu_sq;
+                let denominator = 1.0 + stats.counts[cell] as f64 * self.sigma_mu_sq;
                 let variance = self.sigma_mu_sq / denominator;
+                let standard_deviation = variance.sqrt();
                 for coordinate in 0..self.width {
                     let mean =
-                        self.sigma_mu_sq * sums[cell * self.width + coordinate] / denominator;
+                        self.sigma_mu_sq * stats.sums[cell * self.width + coordinate] / denominator;
                     self.values[j][cell * self.width + coordinate] =
-                        mean + variance.sqrt() * rng::standard_normal(rng);
+                        mean + standard_deviation * rng::standard_normal(rng);
                 }
             }
             for i in 0..n {
@@ -147,31 +185,5 @@ impl VectorEnsemble {
                 }
             }
         }
-    }
-
-    fn log_marginal(&self, cells: &[usize], residuals: &[f64], b: usize) -> f64 {
-        let mut counts = vec![0usize; b];
-        let mut sums = vec![0.0; b * self.width];
-        for (i, &cell) in cells.iter().enumerate() {
-            counts[cell] += 1;
-            for coordinate in 0..self.width {
-                sums[cell * self.width + coordinate] +=
-                    residuals[i * self.width + coordinate];
-            }
-        }
-        counts
-            .iter()
-            .enumerate()
-            .map(|(cell, &count)| {
-                let denominator = 1.0 + count as f64 * self.sigma_mu_sq;
-                let fit: f64 = (0..self.width)
-                    .map(|coordinate| {
-                        let sum = sums[cell * self.width + coordinate];
-                        self.sigma_mu_sq * sum * sum / denominator
-                    })
-                    .sum();
-                -(self.width as f64) * 0.5 * maths::ln(denominator) + 0.5 * fit
-            })
-            .sum()
     }
 }

@@ -4,7 +4,13 @@
 \alias{general_params}
 \title{The sweep schedule of a fit}
 \usage{
-general_params(burn_in = 200, draws = 1000, thinning = 1, prior_only = FALSE)
+general_params(
+  burn_in = 200,
+  draws = 1000,
+  thinning = 1,
+  prior_only = FALSE,
+  categorical_prediction_sims = 32
+)
 }
 \arguments{
 \item{burn_in}{Sweeps discarded before the kept draws. Default 200.}
@@ -16,6 +22,11 @@ general_params(burn_in = 200, draws = 1000, thinning = 1, prior_only = FALSE)
 \item{prior_only}{Switch off the likelihood, so the chain draws from
 the prior and \code{predict()} gives prior predictive draws. Default
 \code{FALSE}.}
+
+\item{categorical_prediction_sims}{Number of independent utility draws
+used per posterior draw to estimate class probabilities for categorical
+outcomes with more than two classes. Larger values reduce Monte Carlo
+noise at additional prediction cost. Default 32.}
 }
 \value{
 An object of class \code{"general_params"}.
