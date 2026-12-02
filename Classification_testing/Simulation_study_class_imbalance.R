@@ -8,6 +8,7 @@ study_config$output_dir <- file.path(
 )
 
 study_results <- run_study()
+plot_study(study_results)
 print(aggregate(cbind(accuracy, balanced_accuracy, log_loss, brier,
                       train_min_class_prevalence, test_min_class_prevalence) ~
                   K + method,

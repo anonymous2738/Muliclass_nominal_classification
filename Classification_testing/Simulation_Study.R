@@ -418,11 +418,12 @@ run_study <- function(config = study_config, grids = study_grids) {
 plot_study <- function(results) {
   scores <- results$scores
   methods <- unique(scores$method)
+  display_methods <- ifelse(methods == "Thiessen", "AddiVortes", methods)
   colours <- setNames(c("#0072B2", "#D55E00", "#009E73", "#CC79A7",
                         "#E69F00", "#555555"), methods)
   classes <- sort(unique(scores$K))
   grDevices::pdf(file.path(results$config$output_dir, "study_plots.pdf"),
-                 width = 10, height = 7)
+                 width = 6, height = 5)
   on.exit(grDevices::dev.off(), add = TRUE)
   old <- graphics::par(no.readonly = TRUE)
   on.exit(graphics::par(old), add = TRUE, after = FALSE)
@@ -455,7 +456,7 @@ plot_study <- function(results) {
                          col = colours[methods[j]])
     }
     graphics::axis(1, at = classes)
-    graphics::legend("topright", legend = methods, col = colours[methods],
+    graphics::legend("topright", legend = display_methods, col = colours[methods],
                      lty = 1, pch = 16, cex = 0.65)
   }
   graphics::par(mfrow = c(1, 2))
@@ -483,7 +484,7 @@ plot_study <- function(results) {
                     main = "Probability interval coverage", xaxt = "n")
   graphics::axis(1, at = classes)
   graphics::abline(h = results$config$interval_level, lty = 2)
-  graphics::legend("bottomleft", c("Thiessen", "bartisan"), pch = 16, lty = 1,
+  graphics::legend("bottomleft", c("AddiVortes", "bartisan"), pch = 16, lty = 1,
                    col = colours[c("Thiessen", "bartisan")])
   graphics::matplot(classes, all_widths, type = "b", pch = 16, lty = 1,
                     col = colours[c("Thiessen", "bartisan")], ylim = c(0, 1),
@@ -502,7 +503,8 @@ plot_study <- function(results) {
                     vapply(groups, function(i) mean(p$correct[i]), numeric(1)),
                     col = colours[method], type = "b", pch = 16)
   }
-  graphics::legend("topleft", methods, col = colours[methods], lty = 1, pch = 16)
+  graphics::legend("topleft", display_methods, col = colours[methods], lty = 1,
+                   pch = 16)
   first_K <- classes[1L]
   graphics::par(mfrow = c(2, 1), mar = c(3, 4, 3, 1))
   for (method in c("Thiessen", "bartisan")) {
@@ -514,7 +516,9 @@ plot_study <- function(results) {
     v <- v[unique(round(seq(1, nrow(v), length.out = min(25L, nrow(v))))), ]
     graphics::plot(seq_len(nrow(v)), v$mean, ylim = c(0, 1), pch = 16,
                    col = colours[method], xlab = "Held-out observation",
-                   ylab = "P(Class_1)", main = paste(method, "intervals; K =", first_K))
+                   ylab = "P(Class_1)",
+                   main = paste(if (method == "Thiessen") "AddiVortes" else method,
+                                "intervals; K =", first_K))
     graphics::segments(seq_len(nrow(v)), v$lower, seq_len(nrow(v)), v$upper,
                        col = colours[method])
     graphics::points(seq_len(nrow(v)), v$truth, pch = 4)

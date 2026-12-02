@@ -5,6 +5,8 @@ for (p in pkgs) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
 library(BART)
 library(glmnet)
 library(thiessen)
+source(file.path("Classification_testing", "simulation_plot_helpers.R"))
+source(file.path("Classification_testing", "class_imbalance_plot_helpers.R"))
 
 interaction_signal <- function(x1, x2) {
   cbind(
@@ -29,7 +31,8 @@ interaction_probabilities <- function(x, alpha, gamma = 1) {
   result
 }
 
-sim_interaction <- function(N, P, gamma = 1, alpha = NULL) {
+sim_interaction <- function(N, P, gamma = 1, alpha = NULL,
+                            target_proportions = rep(1 / 3, 3L)) {
   if (length(N) != 1L || !is.numeric(N) || !is.finite(N) ||
       N < 1 || N != floor(N) ||
       length(P) != 1L || !is.numeric(P) || !is.finite(P) ||
@@ -43,6 +46,11 @@ sim_interaction <- function(N, P, gamma = 1, alpha = NULL) {
   if (!is.null(alpha) &&
       (!is.numeric(alpha) || length(alpha) != 3L || any(!is.finite(alpha)))) {
     stop("alpha must be NULL or a vector of three finite numbers.")
+  }
+  if (!is.numeric(target_proportions) || length(target_proportions) != 3L ||
+      any(!is.finite(target_proportions)) || any(target_proportions <= 0) ||
+      abs(sum(target_proportions) - 1) > 1e-8) {
+    stop("target_proportions must contain three positive values summing to one.")
   }
 
   probabilities <- function(logits) {
@@ -60,16 +68,18 @@ sim_interaction <- function(N, P, gamma = 1, alpha = NULL) {
       logits <- sweep(reference, 2L, c(a, 0), "+")
       if (any(!is.finite(logits))) stop("Non-finite calibration logits.")
       maxima <- apply(logits, 1L, max)
-      mean(maxima + log(rowSums(exp(logits - maxima)))) - sum(a) / 3
+      mean(maxima + log(rowSums(exp(logits - maxima)))) -
+        sum(a * target_proportions[1:2])
     }
     gradient <- function(a) {
-      colMeans(probabilities(sweep(reference, 2L, c(a, 0), "+")))[1:2] - 1 / 3
+      colMeans(probabilities(sweep(reference, 2L, c(a, 0), "+")))[1:2] -
+        target_proportions[1:2]
     }
     calibration <- optim(c(0, 0), objective, gradient, method = "BFGS",
                          control = list(reltol = 1e-12, maxit = 1000L))
     if (calibration$convergence != 0L ||
         max(abs(gradient(calibration$par))) > 1e-6) {
-      stop("Could not calibrate balanced class intercepts.")
+      stop("Could not calibrate the requested class proportions.")
     }
     alpha <- c(calibration$par, 0)
   }
@@ -85,7 +95,7 @@ sim_interaction <- function(N, P, gamma = 1, alpha = NULL) {
 {
   set.seed(10012001)
   training_data <- sim_interaction(800, 10)
-  test_data <- sim_interaction(200, 10)
+  test_data <- sim_interaction(5000, 10)
   X_train <- training_data$X
   X_test <-test_data$X
 }
@@ -336,8 +346,7 @@ plot_probability_heatmaps <- function(surfaces) {
   breaks <- seq(0, 1, length.out = length(colours) + 1L)
   rect(0.3, breaks[-length(breaks)], 0.65, breaks[-1L],
        col = colours, border = NA)
-  axis(4, at = seq(0, 1, 0.25), las = 1)
-  mtext("Probability", side = 3, line = 0.5, cex = 0.75)
+  axis(4, at = seq(0, 1, 0.25), las = 1, hadj = -0.2)
 }
 
 thiessen_surface <- thiessen_probability_surface(
@@ -346,8 +355,10 @@ thiessen_surface <- thiessen_probability_surface(
 true_surface <- true_probability_surface(test_data)
 bart_surface <- bart_probability_surface(Model_BART, X_test, test_data$Y,
                                          true_surface$axis)
-plot_probability_heatmaps(
+save_simulation_plot("Non_linear_interaction_simple_probability_heatmaps",
+  plot_probability_heatmaps(
   list(True = true_surface, Thiessen = thiessen_surface, BART = bart_surface)
+  )
 )
 
 ## Credible intervals for the true class probabilities
@@ -471,27 +482,36 @@ plot_credible_intervals <- function(intervals) {
   colours <- c("darkorange", "darkorchid")
   old_par <- par(no.readonly = TRUE)
   on.exit(par(old_par), add = TRUE)
-  par(mfrow = c(length(classes), 1L), mar = c(3, 4, 2, 1))
+  par(mfrow = c(length(classes), 1L), mar = c(1, 2.5, 1, 0.5),
+      oma = c(2.5, 2.5, 0.5, 0.5))
   for (class in classes) {
     class_rows <- intervals[intervals$class == class & intervals$model == models[1L], ]
     indices <- class_rows$observation[order(class_rows$truth, class_rows$observation)]
     plot(NA, xlim = c(0.5, length(indices) + 0.5), ylim = c(0, 1),
-         xaxt = "n", xlab = "Test observation", ylab = "Class probability")
-    axis(1, at = seq_along(indices), labels = indices, cex.axis = 0.7)
+         xaxt = "n", xlab = "", ylab = "", main = class)
     for (i in seq_along(models)) {
       rows <- intervals[intervals$class == class & intervals$model == models[i], ]
       rows <- rows[match(indices, rows$observation), ]
       x <- seq_along(indices) + c(-0.15, 0.15)[i]
       segments(x, rows$lower, x, rows$upper, col = colours[i], lwd = 2)
-      points(x, rows$estimate, col = colours[i], pch = 19)
+      points(x, rows$estimate, col = colours[i],
+             pch = if (models[i] == "BART") 18 else 19,
+             cex = if (models[i] == "BART") 1.4 else 1)
     }
     rows <- intervals[intervals$class == class & intervals$model == models[1L], ]
     points(seq_along(indices), rows$truth[match(indices, rows$observation)], pch = 4)
     if (identical(class, classes[1L])) {
-      legend("topright", legend = "True probability", col = "black",
-             pch = 4, bty = "n", cex = 0.8)
+      legend("topleft",
+             legend = c(ifelse(models == "Thiessen", "AddiVortes", models),
+                        "True probability"),
+             col = c(colours, "black"),
+             pch = c(ifelse(models == "BART", 18, 19), 4),
+             pt.cex = c(ifelse(models == "BART", 1.4, 1), 1),
+             bty = "n", cex = 0.8)
     }
   }
+  mtext("Test observation", side = 1, outer = TRUE, line = 1)
+  mtext("Class probability", side = 2, outer = TRUE, line = 1)
 }
 
 # Thiessen's categorical probability draws include Monte Carlo integration noise.
@@ -505,7 +525,8 @@ interval_data <- credible_interval_data(
   list(Thiessen = posterior_thiessen, BART = posterior_bart),
   test_data$probabilities, sample.int(nrow(test_data$probabilities), 20L)
 )
-plot_credible_intervals(interval_data)
+save_simulation_plot("Non_linear_interaction_simple_credible_intervals",
+                     plot_credible_intervals(interval_data))
 }
 
 ## Risk Coverage
@@ -534,6 +555,7 @@ risk_bart <- risk_coverage(
   probabilities_bart, test_data$Y
 )
 
+save_simulation_plot("Non_linear_interaction_simple_risk_coverage", {
 plot(
   risk_av$coverage, risk_av$risk,
   type = "l", lwd = 2,
@@ -551,7 +573,7 @@ lines(
   risk_bart$coverage, risk_bart$risk,
   lwd = 2, col = "darkorchid"
 )
-
+})
 }
 
 ## Predicted vs true probabilities
@@ -588,18 +610,20 @@ plot_true_vs_estimated <- function(estimates, truth) {
     }
   }
   mtext("True probability", side = 1, outer = TRUE, line = 0.6)
-  mtext("Estimated probability", side = 2, outer = TRUE, line = 0.6)
+  mtext("Predicted probability", side = 2, outer = TRUE, line = 0.6)
 }
 
-plot_true_vs_estimated(
+save_simulation_plot("Non_linear_interaction_simple_true_vs_estimated",
+  plot_true_vs_estimated(
   list(Thiessen = probabilities_thiessen, BART = probabilities_bart),
   test_data$probabilities
+  )
 )
 }
 
 ## Independent simulation replicates, with both models fit to each dataset
 {run_parallel_simulations <- function(n_runs, n_workers, n_train, n_test, n_predictors,
-                                     control, bart_settings) {
+                                     control, bart_settings, alpha = NULL) {
   if (length(n_runs) != 1L || !is.numeric(n_runs) || !is.finite(n_runs) ||
       n_runs < 1L || n_runs != floor(n_runs) ||
       length(n_workers) != 1L || !is.numeric(n_workers) ||
@@ -614,12 +638,12 @@ plot_true_vs_estimated(
                           envir = environment(sim_interaction))
   parallel::parLapply(
     cluster, seq_len(n_runs),
-    function(i, n_train, n_test, n_predictors, control, bart_settings) {
+    function(i, n_train, n_test, n_predictors, control, bart_settings, alpha) {
       data_seed <- 10012001L + i - 1L
       fit_seed <- 1996L + i - 1L
       set.seed(data_seed)
-      training <- simulator(n_train, n_predictors)
-      test <- simulator(n_test, n_predictors)
+      training <- simulator(n_train, n_predictors, alpha = alpha)
+      test <- simulator(n_test, n_predictors, alpha = alpha)
 
       set.seed(fit_seed)
       thiessen_time <- system.time({
@@ -643,7 +667,7 @@ plot_true_vs_estimated(
            runtime = c(Thiessen = thiessen_time, BART = bart_time))
     },
     n_train = n_train, n_test = n_test, n_predictors = n_predictors,
-    control = control, bart_settings = bart_settings
+    control = control, bart_settings = bart_settings, alpha = alpha
   )
 }
 
@@ -668,12 +692,14 @@ simulation_results <- run_parallel_simulations(
   confusion <- table(factor(as.integer(truth), levels = seq_len(nlevels(truth))),
                      factor(predicted, levels = seq_len(nlevels(truth))))
   actual <- rowSums(confusion)
-  if (any(actual == 0L)) {
-    stop("Every class must occur in the test set to calculate balanced accuracy.")
-  }
   true_positive <- diag(confusion)
-  scores <- c(balanced_accuracy = mean(true_positive / actual),
-              macro_f1 = mean(2 * true_positive / (actual + colSums(confusion))))
+  predicted_total <- colSums(confusion)
+  recall <- ifelse(actual == 0L, 0, true_positive / actual)
+  f1_denominator <- actual + predicted_total
+  f1 <- ifelse(f1_denominator == 0L, 0,
+               2 * true_positive / f1_denominator)
+  scores <- c(accuracy = mean(predicted == as.integer(truth)),
+              balanced_accuracy = mean(recall), macro_f1 = mean(f1))
   if (!is.null(true_probability)) {
     if (!is.matrix(true_probability) || !is.numeric(true_probability) ||
         !identical(dim(true_probability), dim(probability)) ||
@@ -693,6 +719,13 @@ simulation_results <- run_parallel_simulations(
       log_loss = -mean(log(pmax(probability[observed], 1e-15))),
       brier = mean(rowSums((probability - one_hot)^2)),
       mspe = mean((probability - true_probability)^2))
+    scores <- c(
+      scores,
+      stats::setNames(
+        colMeans((probability - true_probability)^2),
+        paste0("mspe_class_", seq_len(ncol(probability)))
+      )
+    )
   }
   scores
 }
@@ -721,11 +754,15 @@ score_simulation_results <- function(results) {
                      true_probability = result$test$probabilities)
     do.call(rbind, lapply(names(scores), function(model) {
       data.frame(replicate = result$replicate, model = model,
+                 accuracy = unname(scores[[model]]["accuracy"]),
                  balanced_accuracy = unname(scores[[model]]["balanced_accuracy"]),
                  macro_f1 = unname(scores[[model]]["macro_f1"]),
                  log_loss = unname(scores[[model]]["log_loss"]),
                  brier = unname(scores[[model]]["brier"]),
-                 mspe = unname(scores[[model]]["mspe"]))
+                 mspe = unname(scores[[model]]["mspe"]),
+                 mspe_class_1 = unname(scores[[model]]["mspe_class_1"]),
+                 mspe_class_2 = unname(scores[[model]]["mspe_class_2"]),
+                 mspe_class_3 = unname(scores[[model]]["mspe_class_3"]))
     }))
   }))
 }
@@ -748,7 +785,8 @@ plot_classification_scores <- function(scores) {
 }
 }
 simulation_scores <- score_simulation_results(simulation_results)
-plot_classification_scores(simulation_scores)
+save_simulation_plot("Non_linear_interaction_simple_classification_scores",
+                     plot_classification_scores(simulation_scores))
 
 plot_probability_scores <- function(scores) {
   old_par <- par(no.readonly = TRUE)
@@ -765,7 +803,40 @@ plot_probability_scores <- function(scores) {
   }
 }
 
-plot_probability_scores(simulation_scores)
+save_simulation_plot("Non_linear_interaction_simple_probability_scores",
+                     plot_probability_scores(simulation_scores))
+
+imbalance_score_rows <- lapply(names(class_imbalance_settings), function(setting) {
+  target <- class_imbalance_settings[[setting]]
+  alpha <- sim_interaction(
+    1L, ncol(X_train), target_proportions = target
+  )$alpha
+  runs <- run_parallel_simulations(
+    n_runs = 20L, n_workers = 20L,
+    n_train = nrow(X_train), n_test = nrow(X_test),
+    n_predictors = ncol(X_train), control = control_classification,
+    bart_settings = bart_settings, alpha = alpha
+  )
+  scores <- score_simulation_results(runs)
+  scores <- scores[
+    scores$model %in% c("Thiessen", "BART", "Prevalence"), , drop = FALSE
+  ]
+  scores$class_imbalance <- setting
+  scores
+})
+imbalance_scores <- do.call(rbind, imbalance_score_rows)
+save_simulation_plot(
+  "Non_linear_interaction_simple_class_imbalance_accuracy",
+  plot_class_imbalance_scores(imbalance_scores, "accuracy")
+)
+save_simulation_plot(
+  "Non_linear_interaction_simple_class_imbalance_mspe",
+  plot_class_imbalance_scores(imbalance_scores, "mspe")
+)
+save_simulation_plot(
+  "Non_linear_interaction_simple_class_imbalance_mspe_by_class",
+  plot_class_imbalance_mspe_by_class(imbalance_scores)
+)
 
 ## Fit-and-test-prediction time and mean bulk ESS of test class probabilities.
 efficiency_data <- function(results) {
@@ -827,7 +898,8 @@ plot_efficiency <- function(results) {
 }
 
 efficiency_results <- efficiency_data(simulation_results)
-plot_efficiency(efficiency_results)
+save_simulation_plot("Non_linear_interaction_simple_efficiency",
+                     plot_efficiency(efficiency_results))
 
 average_scores <- aggregate(
   cbind(balanced_accuracy, macro_f1, log_loss, brier, mspe) ~ model,

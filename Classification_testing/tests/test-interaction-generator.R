@@ -40,6 +40,20 @@ test_that("default calibration balances marginal, not sample-specific, proportio
   expect_identical(result$alpha, another$alpha)
 })
 
+test_that("requested class proportions calibrate marginal probabilities", {
+  target <- c(0.90, 0.08, 0.02)
+  calibrated <- simulation$sim_interaction(
+    1L, 2L, target_proportions = target
+  )
+  expect_lt(max(abs(colMeans(simulation$sim_interaction(
+    30000L, 2L, alpha = calibrated$alpha
+  )$probabilities) - target)), 0.004)
+  expect_error(
+    simulation$sim_interaction(1L, 2L, target_proportions = c(0.5, 0.3, 0.3)),
+    "summing to one"
+  )
+})
+
 test_that("invalid simulation parameters are rejected", {
   expect_error(simulation$sim_interaction(0, 2), "N must")
   expect_error(simulation$sim_interaction(1, 1), "P must")

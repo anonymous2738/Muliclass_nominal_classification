@@ -6,6 +6,7 @@ for (p in pkgs) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
 library(BART)
 library(glmnet)
 library(thiessen)
+source(file.path("Classification_testing", "simulation_plot_helpers.R"))
 
 increasing_class_counts <- c(3L, 5L, 7L,10L,12L)
 
@@ -345,26 +346,51 @@ plot_metric_by_class_count <- function(
     lines(rows$K, rows[[metric]], type = "o",
           col = colours[[model]], pch = point_types[[model]], lwd = 2)
   }
-  legend("topleft", legend = models, col = colours[models],
+  legend("topright",
+         legend = ifelse(models == "Thiessen", "AddiVortes", models),
+         col = colours[models],
          pch = point_types[models], lty = 1, lwd = 2, bty = "n")
 }
 
-plot_metric_by_class_count(
+save_simulation_plot("Increasing_K_accuracy",
+  plot_metric_by_class_count(
   simulation_results, "accuracy", "Test accuracy", ylim = c(0, 1)
+  )
 )
-plot_metric_by_class_count(
+save_simulation_plot("Increasing_K_time",
+  plot_metric_by_class_count(
   simulation_results, "seconds", "Fit and prediction time (seconds)"
+  )
 )
-plot_metric_by_class_count(
+save_simulation_plot("Increasing_K_probability_mse",
+  plot_metric_by_class_count(
   probability_mse_results, "probability_mse",
   "Probability MSE",
   models = c("Thiessen", "BART", "AddiVortes (CRAN)",
              "bartisan (mpbart)", "Equal probability")
+  )
+)
+save_simulation_plot("Increasing_K_probability_mse_addivortes_bart_equal_probability",
+  plot_metric_by_class_count(
+  probability_mse_results[
+    probability_mse_results$model %in%
+      c("Thiessen", "BART", "Equal probability"), ],
+  "probability_mse", "Probability MSE",
+  models = c("Thiessen", "BART", "Equal probability")
+  )
 )
 
-plot_metric_by_class_count(
-  simulation_results[!simulation_results$model == 'bartisan (mpbart)', ], "seconds", "Fit and prediction time (seconds)"
+save_simulation_plot("Increasing_K_time_without_bartisan",
+  plot_metric_by_class_count(
+  simulation_results[simulation_results$model != "bartisan (mpbart)", ],
+  "seconds", "Fit and prediction time (seconds)",
+  models = c("Thiessen", "BART")
+  )
 )
-plot_metric_by_class_count(
-  simulation_results[!simulation_results$model == 'bartisan (mpbart)', ], "accuracy", "Test accuracy", ylim = c(0, 1)
+save_simulation_plot("Increasing_K_accuracy_without_bartisan",
+  plot_metric_by_class_count(
+  simulation_results[simulation_results$model != "bartisan (mpbart)", ],
+  "accuracy", "Test accuracy", ylim = c(0, 1),
+  models = c("Thiessen", "BART")
+  )
 )

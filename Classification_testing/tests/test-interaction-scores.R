@@ -25,11 +25,17 @@ test_that("balanced accuracy and macro-F1 use all classes", {
   probabilities <- 0.1 + 0.7 * outer(predicted, levels(truth), "==")
   colnames(probabilities) <- levels(truth)
   actual <- simulation$classification_metrics(probabilities, truth)
+  expect_equal(unname(actual["accuracy"]), 4 / 6)
   expect_equal(unname(actual["balanced_accuracy"]), (2 / 3 + 1 + 0) / 3)
   expect_equal(unname(actual["macro_f1"]), (4 / 5 + 4 / 6 + 0) / 3)
   expect_equal(simulation$classification_metrics(probabilities[, 3:1], truth), actual)
-  expect_error(simulation$classification_metrics(probabilities[-6, ], truth[-6]),
-               "Every class")
+  absent_class <- simulation$classification_metrics(
+    probabilities[-6, ], truth[-6]
+  )
+  expect_equal(unname(absent_class["balanced_accuracy"]),
+               (2 / 3 + 1 + 0) / 3)
+  expect_equal(unname(absent_class["macro_f1"]), (4 / 5 + 4 / 5 + 0) / 3)
+  expect_equal(unname(absent_class["accuracy"]), 4 / 5)
 })
 
 test_that("probability scores use outcomes and true class probabilities", {
@@ -40,6 +46,8 @@ test_that("probability scores use outcomes and true class probabilities", {
   expect_equal(unname(scores["log_loss"]), -(log(0.8) + log(0.6)) / 2)
   expect_equal(unname(scores["brier"]), (0.08 + 0.32) / 2)
   expect_equal(unname(scores["mspe"]), (0.01 + 0.01 + 0.04 + 0.04) / 4)
+  expect_equal(unname(scores["mspe_class_1"]), 0.025)
+  expect_equal(unname(scores["mspe_class_2"]), 0.025)
   expect_error(simulation$classification_metrics(probabilities, truth, oracle[, 1, drop = FALSE]),
                "True probabilities")
 })

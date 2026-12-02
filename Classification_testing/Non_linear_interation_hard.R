@@ -5,6 +5,8 @@ for (p in pkgs) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
 library(BART)
 library(glmnet)
 library(thiessen)
+source(file.path("Classification_testing", "simulation_plot_helpers.R"))
+source(file.path("Classification_testing", "class_imbalance_plot_helpers.R"))
 
 # Set FALSE to disable the optional CRAN AddiVortes comparison.
 include_cran_addivortes <- FALSE
@@ -41,7 +43,8 @@ interaction_probabilities <- function(x, alpha, gamma = 1) {
   result
 }
 
-sim_interaction <- function(N, P, gamma = 1, alpha = NULL) {
+sim_interaction <- function(N, P, gamma = 1, alpha = NULL,
+                            target_proportions = rep(1 / 3, 3L)) {
   if (length(N) != 1L || !is.numeric(N) || !is.finite(N) ||
       N < 1 || N != floor(N) ||
       length(P) != 1L || !is.numeric(P) || !is.finite(P) ||
@@ -55,6 +58,11 @@ sim_interaction <- function(N, P, gamma = 1, alpha = NULL) {
   if (!is.null(alpha) &&
       (!is.numeric(alpha) || length(alpha) != 3L || any(!is.finite(alpha)))) {
     stop("alpha must be NULL or a vector of three finite numbers.")
+  }
+  if (!is.numeric(target_proportions) || length(target_proportions) != 3L ||
+      any(!is.finite(target_proportions)) || any(target_proportions <= 0) ||
+      abs(sum(target_proportions) - 1) > 1e-8) {
+    stop("target_proportions must contain three positive values summing to one.")
   }
 
   probabilities <- function(logits) {
@@ -82,17 +90,18 @@ sim_interaction <- function(N, P, gamma = 1, alpha = NULL) {
       logits <- sweep(reference, 2L, c(a, 0), "+")
       if (any(!is.finite(logits))) stop("Non-finite calibration logits.")
       maxima <- apply(logits, 1L, max)
-      sum(point_weights * (maxima + log(rowSums(exp(logits - maxima))))) - sum(a) / 3
+      sum(point_weights * (maxima + log(rowSums(exp(logits - maxima))))) -
+      sum(a * target_proportions[1:2])
     }
     gradient <- function(a) {
       colSums(probabilities(sweep(reference, 2L, c(a, 0), "+")) *
-                point_weights)[1:2] - 1 / 3
+              point_weights)[1:2] - target_proportions[1:2]
     }
     calibration <- optim(c(0, 0), objective, gradient, method = "BFGS",
                          control = list(reltol = 1e-12, maxit = 1000L))
     if (calibration$convergence != 0L ||
         max(abs(gradient(calibration$par))) > 1e-6) {
-      stop("Could not calibrate balanced class intercepts.")
+      stop("Could not calibrate the requested class proportions.")
     }
     alpha <- c(calibration$par, 0)
   }
@@ -108,7 +117,7 @@ sim_interaction <- function(N, P, gamma = 1, alpha = NULL) {
 {
   set.seed(10012001)
   training_data <- sim_interaction(800, 10)
-  test_data <- sim_interaction(200, 10)
+  test_data <- sim_interaction(5000, 10)
   X_train <- training_data$X
   X_test <-test_data$X
 }
@@ -223,6 +232,149 @@ probabilities_bart <- matrix(
   Model_BART$prob.test.mean, nrow = nrow(X_test), byrow = TRUE,
   dimnames = list(NULL, levels(training_data$Y))
 )
+
+true_probability_surface <- function(data, grid_size = 40L) {
+  if (!is.matrix(data$X) || ncol(data$X) < 6L || !is.factor(data$Y) ||
+      length(data$Y) != nrow(data$X) ||
+      !identical(levels(data$Y), paste0("Class_", 1:3))) {
+    stop("Simulation predictors and class labels must be valid and aligned.")
+  }
+  if (length(grid_size) != 1L || !is.numeric(grid_size) ||
+      !is.finite(grid_size) || grid_size < 2L || grid_size != floor(grid_size)) {
+    stop("grid_size must be an integer of at least 2.")
+  }
+  axis_values <- seq(0, 1, length.out = grid_size)
+  grid <- matrix(0.5, nrow = grid_size^2L, ncol = ncol(data$X),
+                 dimnames = list(NULL, colnames(data$X)))
+  grid[, 1:2] <- as.matrix(expand.grid(x1 = axis_values, x2 = axis_values))
+  list(axis = axis_values,
+       probability = interaction_probabilities(grid, data$alpha, data$gamma),
+       y = data$Y)
+}
+
+bart_grid_probabilities <- function(fit, grid, class_levels) {
+  if (!inherits(fit, "mbart") || !fit$type %in% c("pbart", "lbart") ||
+      !identical(fit$cats, seq_along(class_levels)) ||
+      length(fit$treedraws$trees) != length(class_levels) - 1L ||
+      length(fit$offset) != length(class_levels) - 1L ||
+      !is.matrix(grid) || !is.numeric(grid) || any(!is.finite(grid)) ||
+      !length(fit$rm.const) || any(fit$rm.const > ncol(grid))) {
+    stop("BART fit and grid must match the training classes and predictors.")
+  }
+  grid <- grid[, fit$rm.const, drop = FALSE]
+  conditional <- lapply(seq_len(length(class_levels) - 1L), function(i) {
+    binary_fit <- structure(
+      list(treedraws = list(trees = fit$treedraws$trees[[i]],
+                            cutpoints = fit$treedraws$cutpoints),
+           offset = fit$offset[i]),
+      class = fit$type
+    )
+    predict(binary_fit, newdata = grid, mc.cores = 1L)$prob.test
+  })
+  if (any(vapply(conditional, function(probability) {
+    !is.matrix(probability) || ncol(probability) != nrow(grid) ||
+      any(!is.finite(probability)) || any(probability < 0 | probability > 1)
+  }, logical(1))) ||
+      any(vapply(conditional, nrow, integer(1)) != nrow(conditional[[1L]]))) {
+    stop("BART returned invalid posterior grid probabilities.")
+  }
+  remaining <- matrix(1, nrow = nrow(conditional[[1L]]), ncol = nrow(grid))
+  probability <- matrix(NA_real_, nrow = nrow(grid), ncol = length(class_levels),
+                        dimnames = list(NULL, class_levels))
+  for (i in seq_along(conditional)) {
+    probability[, i] <- colMeans(remaining * conditional[[i]])
+    remaining <- remaining * (1 - conditional[[i]])
+  }
+  probability[, length(class_levels)] <- colMeans(remaining)
+  probability
+}
+
+bart_probability_surface <- function(fit, x_test, y_test, axis_values) {
+  coordinates <- expand.grid(x1 = axis_values, x2 = axis_values)
+  grid <- matrix(0.5, nrow = nrow(coordinates), ncol = ncol(x_test),
+                 dimnames = list(NULL, colnames(x_test)))
+  grid[, 1:2] <- as.matrix(coordinates)
+  list(axis = axis_values,
+       probability = bart_grid_probabilities(fit, grid, levels(y_test)),
+       y = y_test)
+}
+
+thiessen_probability_surface <- function(fit, x_test, y_test, axis_values) {
+  coordinates <- expand.grid(x1 = axis_values, x2 = axis_values)
+  grid <- matrix(0.5, nrow = nrow(coordinates), ncol = ncol(x_test),
+                 dimnames = list(NULL, colnames(x_test)))
+  grid[, 1:2] <- as.matrix(coordinates)
+  probability <- predict(fit, newdata = grid, type = "probs")
+  if (!is.matrix(probability) || !is.numeric(probability) ||
+      nrow(probability) != nrow(grid) || ncol(probability) != nlevels(y_test) ||
+      is.null(colnames(probability)) || anyDuplicated(colnames(probability)) ||
+      !setequal(colnames(probability), levels(y_test)) ||
+      any(!is.finite(probability)) || any(probability < 0 | probability > 1) ||
+      any(abs(rowSums(probability) - 1) > 1e-6)) {
+    stop("AddiVortes returned invalid grid probabilities.")
+  }
+  list(axis = axis_values,
+       probability = probability[, levels(y_test), drop = FALSE],
+       y = y_test)
+}
+
+plot_probability_heatmaps <- function(surfaces) {
+  if (!identical(names(surfaces), c("True", "Thiessen", "BART"))) {
+    stop("Supply True, Thiessen and BART surfaces in that order.")
+  }
+  classes <- levels(surfaces[[1L]]$y)
+  axis_values <- surfaces[[1L]]$axis
+  if (length(classes) != 3L || any(vapply(surfaces, function(surface) {
+    !identical(surface$axis, axis_values) ||
+      !identical(colnames(surface$probability), classes) ||
+      !is.matrix(surface$probability) ||
+      !all(dim(surface$probability) == c(length(axis_values)^2L, 3L))
+  }, logical(1)))) {
+    stop("Surfaces must use the same grid and three class levels.")
+  }
+  colours <- grDevices::hcl.colors(100L, "YlOrRd")
+  old_par <- par(no.readonly = TRUE)
+  on.exit(par(old_par), add = TRUE)
+  layout(matrix(c(1, 2, 3, 10, 4, 5, 6, 10, 7, 8, 9, 10),
+                nrow = 3L, byrow = TRUE), widths = c(1, 1, 1, 0.27))
+  par(oma = c(1.8, 2, 0.4, 0), mgp = c(1.15, 0.3, 0), cex.axis = 0.75,
+      mar = c(0.9, 0.9, 0.3, 0.3))
+  for (model in names(surfaces)) {
+    surface <- surfaces[[model]]
+    for (class in classes) {
+      values <- matrix(surface$probability[, class],
+                       nrow = length(axis_values), ncol = length(axis_values))
+      image(axis_values, axis_values, values, col = colours, zlim = c(0, 1),
+            xlab = "", ylab = "",
+            xaxt = if (model == "BART") "s" else "n",
+            yaxt = if (class == classes[1L]) "s" else "n",
+            cex.lab = 0.9)
+    }
+  }
+  mtext(expression(x[1]), side = 1, outer = TRUE, line = 0.55)
+  mtext(expression(x[2]), side = 2, outer = TRUE, line = 0.55)
+  par(mar = c(2.2, 0.1, 1, 2.2))
+  plot.new()
+  plot.window(xlim = c(0, 1), ylim = c(0, 1))
+  breaks <- seq(0, 1, length.out = length(colours) + 1L)
+  rect(0.3, breaks[-length(breaks)], 0.65, breaks[-1L],
+       col = colours, border = NA)
+  axis(4, at = seq(0, 1, 0.25), las = 1, hadj = -0.2)
+}
+
+true_surface <- true_probability_surface(test_data)
+thiessen_surface <- thiessen_probability_surface(
+  Model_AddiVortes_rust_adaptive, X_test, test_data$Y, true_surface$axis
+)
+bart_surface <- bart_probability_surface(
+  Model_BART, X_test, test_data$Y, true_surface$axis
+)
+save_simulation_plot("Non_linear_interaction_hard_probability_heatmaps",
+  plot_probability_heatmaps(
+    list(True = true_surface, Thiessen = thiessen_surface, BART = bart_surface)
+  )
+)
+
 if (include_cran_addivortes) {
   set.seed(1996)
   time_cran_addivortes <- system.time({
@@ -390,27 +542,36 @@ plot_credible_intervals <- function(intervals) {
   colours <- c("darkorange", "darkorchid")
   old_par <- par(no.readonly = TRUE)
   on.exit(par(old_par), add = TRUE)
-  par(mfrow = c(length(classes), 1L), mar = c(3, 4, 2, 1))
+  par(mfrow = c(length(classes), 1L), mar = c(1, 2.5, 1, 0.5),
+      oma = c(2.5, 2.5, 0.5, 0.5))
   for (class in classes) {
     class_rows <- intervals[intervals$class == class & intervals$model == models[1L], ]
     indices <- class_rows$observation[order(class_rows$truth, class_rows$observation)]
     plot(NA, xlim = c(0.5, length(indices) + 0.5), ylim = c(0, 1),
-         xaxt = "n", xlab = "Test observation", ylab = "Class probability")
-    axis(1, at = seq_along(indices), labels = indices, cex.axis = 0.7)
+         xaxt = "n", xlab = "", ylab = "", main = class)
     for (i in seq_along(models)) {
       rows <- intervals[intervals$class == class & intervals$model == models[i], ]
       rows <- rows[match(indices, rows$observation), ]
       x <- seq_along(indices) + c(-0.15, 0.15)[i]
       segments(x, rows$lower, x, rows$upper, col = colours[i], lwd = 2)
-      points(x, rows$estimate, col = colours[i], pch = 19)
+      points(x, rows$estimate, col = colours[i],
+             pch = if (models[i] == "BART") 18 else 19,
+             cex = if (models[i] == "BART") 1.4 else 1)
     }
     rows <- intervals[intervals$class == class & intervals$model == models[1L], ]
     points(seq_along(indices), rows$truth[match(indices, rows$observation)], pch = 4)
     if (identical(class, classes[1L])) {
-      legend("topright", legend = "True probability", col = "black",
-             pch = 4, bty = "n", cex = 0.8)
+      legend("topleft",
+             legend = c(ifelse(models == "Thiessen", "AddiVortes", models),
+                        "True probability"),
+             col = c(colours, "black"),
+             pch = c(ifelse(models == "BART", 18, 19), 4),
+             pt.cex = c(ifelse(models == "BART", 1.4, 1), 1),
+             bty = "n", cex = 0.8)
     }
   }
+  mtext("Test observation", side = 1, outer = TRUE, line = 1)
+  mtext("Class probability", side = 2, outer = TRUE, line = 1)
 }
 
 # Thiessen's categorical probability draws include Monte Carlo integration noise.
@@ -424,7 +585,8 @@ interval_data <- credible_interval_data(
   list(Thiessen = posterior_thiessen, BART = posterior_bart),
   test_data$probabilities, sample.int(nrow(test_data$probabilities), 20L)
 )
-plot_credible_intervals(interval_data)
+save_simulation_plot("Non_linear_interaction_hard_credible_intervals",
+                     plot_credible_intervals(interval_data))
 }
 
 ## Risk Coverage
@@ -458,6 +620,7 @@ if (include_cran_addivortes) {
   )
 }
 
+save_simulation_plot("Non_linear_interaction_hard_risk_coverage", {
 plot(
   risk_av$coverage, risk_av$risk,
   type = "l", lwd = 2,
@@ -478,6 +641,7 @@ lines(
   risk_bart$coverage, risk_bart$risk,
   lwd = 2, col = "darkorchid"
 )
+})
 if (include_cran_addivortes) {
   lines(
     risk_cran_addivortes$coverage, risk_cran_addivortes$risk,
@@ -523,7 +687,7 @@ plot_true_vs_estimated <- function(estimates, truth) {
     }
   }
   mtext("True probability", side = 1, outer = TRUE, line = 0.6)
-  mtext("Estimated probability", side = 2, outer = TRUE, line = 0.6)
+  mtext("Predicted probability", side = 2, outer = TRUE, line = 0.6)
 }
 
 probability_estimates <- list(
@@ -534,8 +698,10 @@ if (include_cran_addivortes) {
   probability_estimates[["AddiVortes (CRAN)"]] <-
     probabilities_cran_addivortes
 }
-plot_true_vs_estimated(
+save_simulation_plot("Non_linear_interaction_hard_true_vs_estimated",
+  plot_true_vs_estimated(
   probability_estimates, test_data$probabilities
+  )
 )
 }
 
@@ -543,7 +709,7 @@ plot_true_vs_estimated(
 {run_parallel_simulations <- function(n_runs, n_workers, n_train, n_test, n_predictors,
                                      control, bart_settings,
                                      include_cran_addivortes,
-                                     cran_addivortes_settings) {
+                                     cran_addivortes_settings, alpha = NULL) {
   if (length(n_runs) != 1L || !is.numeric(n_runs) || !is.finite(n_runs) ||
       n_runs < 1L || n_runs != floor(n_runs) ||
       length(n_workers) != 1L || !is.numeric(n_workers) ||
@@ -559,12 +725,12 @@ plot_true_vs_estimated(
   parallel::parLapply(
     cluster, seq_len(n_runs),
     function(i, n_train, n_test, n_predictors, control, bart_settings,
-             include_cran_addivortes, cran_addivortes_settings) {
+             include_cran_addivortes, cran_addivortes_settings, alpha) {
       data_seed <- 10012001L + i - 1L
       fit_seed <- 1996L + i - 1L
       set.seed(data_seed)
-      training <- simulator(n_train, n_predictors)
-      test <- simulator(n_test, n_predictors)
+      training <- simulator(n_train, n_predictors, alpha = alpha)
+      test <- simulator(n_test, n_predictors, alpha = alpha)
 
       set.seed(fit_seed)
       thiessen_time <- system.time({
@@ -632,7 +798,7 @@ plot_true_vs_estimated(
     n_train = n_train, n_test = n_test, n_predictors = n_predictors,
     control = control, bart_settings = bart_settings,
     include_cran_addivortes = include_cran_addivortes,
-    cran_addivortes_settings = cran_addivortes_settings
+    cran_addivortes_settings = cran_addivortes_settings, alpha = alpha
   )
 }
 
@@ -659,12 +825,14 @@ simulation_results <- run_parallel_simulations(
   confusion <- table(factor(as.integer(truth), levels = seq_len(nlevels(truth))),
                      factor(predicted, levels = seq_len(nlevels(truth))))
   actual <- rowSums(confusion)
-  if (any(actual == 0L)) {
-    stop("Every class must occur in the test set to calculate balanced accuracy.")
-  }
   true_positive <- diag(confusion)
-  scores <- c(balanced_accuracy = mean(true_positive / actual),
-              macro_f1 = mean(2 * true_positive / (actual + colSums(confusion))))
+  predicted_total <- colSums(confusion)
+  recall <- ifelse(actual == 0L, 0, true_positive / actual)
+  f1_denominator <- actual + predicted_total
+  f1 <- ifelse(f1_denominator == 0L, 0,
+               2 * true_positive / f1_denominator)
+  scores <- c(accuracy = mean(predicted == as.integer(truth)),
+              balanced_accuracy = mean(recall), macro_f1 = mean(f1))
   if (!is.null(true_probability)) {
     if (!is.matrix(true_probability) || !is.numeric(true_probability) ||
         !identical(dim(true_probability), dim(probability)) ||
@@ -684,6 +852,13 @@ simulation_results <- run_parallel_simulations(
       log_loss = -mean(log(pmax(probability[observed], 1e-15))),
       brier = mean(rowSums((probability - one_hot)^2)),
       mspe = mean((probability - true_probability)^2))
+    scores <- c(
+      scores,
+      stats::setNames(
+        colMeans((probability - true_probability)^2),
+        paste0("mspe_class_", seq_len(ncol(probability)))
+      )
+    )
   }
   scores
 }
@@ -720,11 +895,15 @@ score_simulation_results <- function(results) {
                      true_probability = result$test$probabilities)
     do.call(rbind, lapply(names(scores), function(model) {
       data.frame(replicate = result$replicate, model = model,
+                 accuracy = unname(scores[[model]]["accuracy"]),
                  balanced_accuracy = unname(scores[[model]]["balanced_accuracy"]),
                  macro_f1 = unname(scores[[model]]["macro_f1"]),
                  log_loss = unname(scores[[model]]["log_loss"]),
                  brier = unname(scores[[model]]["brier"]),
-                 mspe = unname(scores[[model]]["mspe"]))
+                 mspe = unname(scores[[model]]["mspe"]),
+                 mspe_class_1 = unname(scores[[model]]["mspe_class_1"]),
+                 mspe_class_2 = unname(scores[[model]]["mspe_class_2"]),
+                 mspe_class_3 = unname(scores[[model]]["mspe_class_3"]))
     }))
   }))
 }
@@ -749,7 +928,8 @@ plot_classification_scores <- function(scores) {
 }
 }
 simulation_scores <- score_simulation_results(simulation_results)
-plot_classification_scores(simulation_scores)
+save_simulation_plot("Non_linear_interaction_hard_classification_scores",
+                     plot_classification_scores(simulation_scores))
 
 plot_probability_scores <- function(scores) {
   old_par <- par(no.readonly = TRUE)
@@ -769,7 +949,43 @@ plot_probability_scores <- function(scores) {
   }
 }
 
-plot_probability_scores(simulation_scores)
+save_simulation_plot("Non_linear_interaction_hard_probability_scores",
+                     plot_probability_scores(simulation_scores))
+
+imbalance_score_rows <- lapply(names(class_imbalance_settings), function(setting) {
+  target <- class_imbalance_settings[[setting]]
+  alpha <- sim_interaction(
+    1L, ncol(X_train), target_proportions = target
+  )$alpha
+  runs <- run_parallel_simulations(
+    n_runs = 20L, n_workers = 20L,
+    n_train = nrow(X_train), n_test = nrow(X_test),
+    n_predictors = ncol(X_train), control = control_classification,
+    bart_settings = bart_settings,
+    include_cran_addivortes = include_cran_addivortes,
+    cran_addivortes_settings = cran_addivortes_settings,
+    alpha = alpha
+  )
+  scores <- score_simulation_results(runs)
+  scores <- scores[
+    scores$model %in% c("Thiessen", "BART", "Prevalence"), , drop = FALSE
+  ]
+  scores$class_imbalance <- setting
+  scores
+})
+imbalance_scores <- do.call(rbind, imbalance_score_rows)
+save_simulation_plot(
+  "Non_linear_interaction_hard_class_imbalance_accuracy",
+  plot_class_imbalance_scores(imbalance_scores, "accuracy")
+)
+save_simulation_plot(
+  "Non_linear_interaction_hard_class_imbalance_mspe",
+  plot_class_imbalance_scores(imbalance_scores, "mspe")
+)
+save_simulation_plot(
+  "Non_linear_interaction_hard_class_imbalance_mspe_by_class",
+  plot_class_imbalance_mspe_by_class(imbalance_scores)
+)
 
 ## Fit-and-test-prediction time and mean bulk ESS of test class probabilities.
 efficiency_data <- function(results) {
@@ -851,7 +1067,8 @@ plot_efficiency <- function(results) {
 }
 
 efficiency_results <- efficiency_data(simulation_results)
-plot_efficiency(efficiency_results)
+save_simulation_plot("Non_linear_interaction_hard_efficiency",
+                     plot_efficiency(efficiency_results))
 
 average_scores <- aggregate(
   cbind(balanced_accuracy, macro_f1, log_loss, brier, mspe) ~ model,

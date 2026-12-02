@@ -53,3 +53,15 @@ test_that("default intercepts balance the six-dimensional predictor distribution
   another <- simulation$sim_interaction(2L, 6L)
   expect_identical(data$alpha, another$alpha)
 })
+
+test_that("requested imbalance is calibrated across the predictor distribution", {
+  target <- c(0.90, 0.08, 0.02)
+  calibrated <- simulation$sim_interaction(
+    1L, 6L, target_proportions = target
+  )
+  set.seed(93)
+  data <- simulation$sim_interaction(
+    30000L, 6L, alpha = calibrated$alpha
+  )
+  expect_lt(max(abs(colMeans(data$probabilities) - target)), 0.004)
+})

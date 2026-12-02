@@ -5,6 +5,7 @@ for (p in pkgs) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
 library(BART)
 library(glmnet)
 library(thiessen)
+source(file.path("Classification_testing", "simulation_plot_helpers.R"))
 
 interaction_signal <- function(x) {
   cbind(
@@ -347,27 +348,36 @@ plot_credible_intervals <- function(intervals) {
   colours <- c("darkorange", "darkorchid")
   old_par <- par(no.readonly = TRUE)
   on.exit(par(old_par), add = TRUE)
-  par(mfrow = c(length(classes), 1L), mar = c(3, 4, 2, 1))
+  par(mfrow = c(length(classes), 1L), mar = c(1, 2.5, 1, 0.5),
+      oma = c(2.5, 2.5, 0.5, 0.5))
   for (class in classes) {
     class_rows <- intervals[intervals$class == class & intervals$model == models[1L], ]
     indices <- class_rows$observation[order(class_rows$truth, class_rows$observation)]
     plot(NA, xlim = c(0.5, length(indices) + 0.5), ylim = c(0, 1),
-         xaxt = "n", xlab = "Test observation", ylab = "Class probability")
-    axis(1, at = seq_along(indices), labels = indices, cex.axis = 0.7)
+         xaxt = "n", xlab = "", ylab = "", main = class)
     for (i in seq_along(models)) {
       rows <- intervals[intervals$class == class & intervals$model == models[i], ]
       rows <- rows[match(indices, rows$observation), ]
       x <- seq_along(indices) + c(-0.15, 0.15)[i]
       segments(x, rows$lower, x, rows$upper, col = colours[i], lwd = 2)
-      points(x, rows$estimate, col = colours[i], pch = 19)
+      points(x, rows$estimate, col = colours[i],
+             pch = if (models[i] == "BART") 18 else 19,
+             cex = if (models[i] == "BART") 1.4 else 1)
     }
     rows <- intervals[intervals$class == class & intervals$model == models[1L], ]
     points(seq_along(indices), rows$truth[match(indices, rows$observation)], pch = 4)
     if (identical(class, classes[1L])) {
-      legend("topright", legend = "True probability", col = "black",
-             pch = 4, bty = "n", cex = 0.8)
+      legend("topleft",
+             legend = c(ifelse(models == "Thiessen", "AddiVortes", models),
+                        "True probability"),
+             col = c(colours, "black"),
+             pch = c(ifelse(models == "BART", 18, 19), 4),
+             pt.cex = c(ifelse(models == "BART", 1.4, 1), 1),
+             bty = "n", cex = 0.8)
     }
   }
+  mtext("Test observation", side = 1, outer = TRUE, line = 1)
+  mtext("Class probability", side = 2, outer = TRUE, line = 1)
 }
 
 # Thiessen's categorical probability draws include Monte Carlo integration noise.
@@ -381,7 +391,8 @@ interval_data <- credible_interval_data(
   list(Thiessen = posterior_thiessen, BART = posterior_bart),
   test_data$probabilities, sample.int(nrow(test_data$probabilities), 20L)
 )
-plot_credible_intervals(interval_data)
+save_simulation_plot("Non_linear_interaction_5_classes_credible_intervals",
+                     plot_credible_intervals(interval_data))
 }
 
 ## Risk Coverage
@@ -410,6 +421,7 @@ risk_bart <- risk_coverage(
   probabilities_bart, test_data$Y
 )
 
+save_simulation_plot("Non_linear_interaction_5_classes_risk_coverage", {
 plot(
   risk_av$coverage, risk_av$risk,
   type = "l", lwd = 2,
@@ -427,7 +439,7 @@ lines(
   risk_bart$coverage, risk_bart$risk,
   lwd = 2, col = "darkorchid"
 )
-
+})
 }
 
 ## Predicted vs true probabilities
@@ -464,12 +476,14 @@ plot_true_vs_estimated <- function(estimates, truth) {
     }
   }
   mtext("True probability", side = 1, outer = TRUE, line = 0.6)
-  mtext("Estimated probability", side = 2, outer = TRUE, line = 0.6)
+  mtext("Predicted probability", side = 2, outer = TRUE, line = 0.6)
 }
 
-plot_true_vs_estimated(
+save_simulation_plot("Non_linear_interaction_5_classes_true_vs_estimated",
+  plot_true_vs_estimated(
   list(Thiessen = probabilities_thiessen, BART = probabilities_bart),
   test_data$probabilities
+  )
 )
 }
 
@@ -624,7 +638,8 @@ plot_classification_scores <- function(scores) {
 }
 }
 simulation_scores <- score_simulation_results(simulation_results)
-plot_classification_scores(simulation_scores)
+save_simulation_plot("Non_linear_interaction_5_classes_classification_scores",
+                     plot_classification_scores(simulation_scores))
 
 plot_probability_scores <- function(scores) {
   old_par <- par(no.readonly = TRUE)
@@ -641,7 +656,8 @@ plot_probability_scores <- function(scores) {
   }
 }
 
-plot_probability_scores(simulation_scores)
+save_simulation_plot("Non_linear_interaction_5_classes_probability_scores",
+                     plot_probability_scores(simulation_scores))
 
 ## Fit-and-test-prediction time and mean bulk ESS of test class probabilities.
 efficiency_data <- function(results) {
@@ -703,7 +719,8 @@ plot_efficiency <- function(results) {
 }
 
 efficiency_results <- efficiency_data(simulation_results)
-plot_efficiency(efficiency_results)
+save_simulation_plot("Non_linear_interaction_5_classes_efficiency",
+                     plot_efficiency(efficiency_results))
 
 average_scores <- aggregate(
   cbind(balanced_accuracy, macro_f1, log_loss, brier, mspe) ~ model,
